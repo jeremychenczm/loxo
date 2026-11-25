@@ -26,6 +26,7 @@ import { agentPhase } from '../src/modules/workshop/phases';
 import { setPlatformRetryBackoffForTests } from '../src/modules/workshop/platform-ops';
 import { initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 import { scriptedHost } from './support/scripted-host';
+import { setWorkshopPhaseLimitForTests } from '../src/modules/workshop/advance';
 
 /**
  * A member's build reports, then its run loses its owner while the agent may
@@ -130,6 +131,7 @@ async function integrationFile(taskId: string, file: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setPlatformRetryBackoffForTests(0);
   setTaskHostFactoryForTests((req) =>
@@ -179,6 +181,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  setWorkshopPhaseLimitForTests(null);
   setTaskHostFactoryForTests(null);
   setPlatformRetryBackoffForTests(null);
   removeSandbox(sandbox);

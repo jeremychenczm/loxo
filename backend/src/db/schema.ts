@@ -700,6 +700,120 @@ export const integrations = pgTable(
 
 export type Integration = typeof integrations.$inferSelect;
 
+/**
+ * checking until its checks have run; passed or failed after; void once the
+ * integration branch moved on from it outside the workshop's own merges.
+ */
+export type CandidateStatus = 'checking' | 'passed' | 'failed' | 'void';
+
+/**
+ * A commit on the integration branch the platform offers as the result: the
+ * integration head once every package is in. Checks, reviews, sign-offs and
+ * the person's approval are all pinned to it.
+ */
+export const candidates = pgTable(
+  'candidates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    /** The record_candidate operation that wrote it. */
+    opId: uuid('op_id')
+      .notNull()
+      .references(() => platformOps.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    cycle: integer('cycle').notNull(),
+    round: integer('round').notNull(),
+    commit: text('commit').notNull(),
+    treeId: text('tree_id').notNull(),
+    /** Hash of the frozen setup command and checks the candidate is checked against. */
+    checksDigest: text('checks_digest').notNull(),
+    planHash: text('plan_hash'),
+    status: text('status').$type<CandidateStatus>().notNull().default('checking'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('candidates_version').on(t.taskId, t.version), uniqueIndex('candidates_op').on(t.opId)]
+);
+
+export type Candidate = typeof candidates.$inferSelect;
+
+export type CheckRunStatus = 'passed' | 'failed' | 'timed_out';
+
+/**
+ * One check, or the setup before them, run by the platform against a
+ * candidate. A result is reused for a later candidate with the same tree,
+ * base, command and setup (reuse_key).
+ */
+export const checkRuns = pgTable(
+  'check_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    candidateId: uuid('candidate_id')
+      .notNull()
+      .references(() => candidates.id, { onDelete: 'cascade' }),
+    opId: uuid('op_id')
+      .notNull()
+      .references(() => platformOps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    command: text('command').notNull(),
+    reuseKey: text('reuse_key').notNull(),
+    status: text('status').$type<CheckRunStatus>().notNull(),
+    /** Null when it timed out or could not start. */
+    exitCode: integer('exit_code'),
+    durationMs: integer('duration_ms').notNull(),
+    /** The end of its output, cut to a limit. */
+    log: text('log').notNull().default(''),
+    logTruncated: boolean('log_truncated').notNull().default(false),
+    /** The earlier result this one was copied from. */
+    reusedFrom: uuid('reused_from').references((): AnyPgColumn => checkRuns.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('check_runs_candidate_name').on(t.candidateId, t.name), index('check_runs_reuse').on(t.taskId, t.reuseKey)]
+);
+
+export type CheckRun = typeof checkRuns.$inferSelect;
+
+/** check: a failed check; review: a member's verification; sign_off: raised when refusing to sign; person: a person asking for changes. */
+export type FindingSource = 'check' | 'review' | 'sign_off' | 'person';
+export type FindingSeverity = 'blocker' | 'major' | 'minor';
+/** open until triaged; accepted or rejected by the lead; fixed once a fix for it is in. A failed check's finding is accepted from the start. */
+export type FindingStatus = 'open' | 'accepted' | 'rejected' | 'fixed';
+
+/** Something wrong with a candidate, raised by a check, a member, or a person. */
+export const findings = pgTable(
+  'findings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    cycle: integer('cycle').notNull(),
+    candidateId: uuid('candidate_id').references(() => candidates.id, { onDelete: 'set null' }),
+    source: text('source').$type<FindingSource>().notNull(),
+    checkRunId: uuid('check_run_id').references(() => checkRuns.id, { onDelete: 'cascade' }),
+    /** The dispatch whose report raised it; null for checks and people. */
+    dispatchId: uuid('dispatch_id').references(() => dispatches.id, { onDelete: 'set null' }),
+    authorAgentId: uuid('author_agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    /** The package it is about; null for the whole result. */
+    packageKey: text('package_key'),
+    severity: text('severity').$type<FindingSeverity>().notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    status: text('status').$type<FindingStatus>().notNull().default('open'),
+    triageReason: text('triage_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('findings_check_run').on(t.checkRunId), index('findings_task_status').on(t.taskId, t.status)]
+);
+
+export type Finding = typeof findings.$inferSelect;
+
 /** Tools whose effect is final for a run: they take effect at most once per run, whatever the arguments. */
 export const TERMINAL_CONTROL_PLANE_TOOLS = [
   'submit_result',
@@ -873,9 +987,10 @@ export const WORKSPACE_TERMINAL_STATUSES = [
 
 /**
  * integration: the branch the platform merges into and delivers; member: one
- * agent's working branch; review: a read-only checkout for one reviewer.
+ * agent's working branch; review: a read-only checkout for one reviewer;
+ * check: where the platform runs a workshop's checks, detached at a candidate.
  */
-export type WorkspaceKind = 'integration' | 'member' | 'review';
+export type WorkspaceKind = 'integration' | 'member' | 'review' | 'check';
 
 /**
  * Task-scoped git worktree; a task can hold several. Status records only

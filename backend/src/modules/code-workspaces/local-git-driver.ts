@@ -795,6 +795,27 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     return { head: line(await runGit(cwd, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])), aborted, commit, onBranch };
   }
 
+  /** A worktree's HEAD commit and its tree, and whether anything is uncommitted. */
+  async headState(worktreePath: string): Promise<{ head: string; tree: string; clean: boolean }> {
+    return {
+      head: line(await runGit(worktreePath, ['rev-parse', 'HEAD'])),
+      tree: line(await runGit(worktreePath, ['rev-parse', 'HEAD^{tree}'])),
+      clean: !text(await runGit(worktreePath, ['status', '--porcelain'])).trim(),
+    };
+  }
+
+  /**
+   * Puts a worktree on `commit`, detached, discarding anything left in it
+   * except ignored files, so installed dependencies survive from one
+   * candidate to the next.
+   */
+  async checkoutDetached(worktreePath: string, commit: string): Promise<{ head: string }> {
+    const target = assertCommitId(commit);
+    await runGit(worktreePath, ['checkout', '--quiet', '--detach', '--force', target]);
+    await runGit(worktreePath, ['clean', '-f', '-d', '--quiet']);
+    return { head: line(await runGit(worktreePath, ['rev-parse', 'HEAD'])) };
+  }
+
   /** The installed git version, or null when git cannot be run. */
   async gitVersion(): Promise<[number, number, number] | null> {
     const out = await tryGit(process.cwd(), ['--version']);

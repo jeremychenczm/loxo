@@ -5,7 +5,7 @@ import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { findRepository, rethrowGitError } from '../code-workspaces/workspace.service';
 import { platformOpOf, platformOpOfRequestKey, queuePlatformRun, workshopGitReady } from './platform-ops';
 import { badRequest, conflict, notFound } from '../../http/errors';
-import { advanceTask, ENGINE_ERROR_KEY, freezeSnapshot, moveToPhase, stopWorkshopWithin } from './advance';
+import { advanceTask, ENGINE_ERROR_KEY, freezeSnapshot, moveToPhase, stopWorkshopWithin, type FrozenRepository } from './advance';
 import { liveRoster } from './state';
 
 /**
@@ -16,7 +16,7 @@ import { liveRoster } from './state';
  */
 export async function startWorkshop(userId: string, taskId: string): Promise<Task> {
   const [peek] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)));
-  let base: { ref: string | null; commit: string | null } = { ref: null, commit: null };
+  let base: FrozenRepository = { ref: null, commit: null };
   if (peek?.repositoryId && peek.playbook !== 'legacy' && peek.phase === null) {
     if (!(await workshopGitReady())) {
       throw conflict('git_too_old', 'Workshops on a repository need git 2.38 or later');
@@ -25,7 +25,7 @@ export async function startWorkshop(userId: string, taskId: string): Promise<Tas
     if (!repository) throw badRequest('invalid_repository', 'The task repository was removed');
     const ref = peek.baseRef ?? repository.defaultBranch;
     const info = await localGitDriver.inspectRepository({ rootPath: repository.rootPath, baseRef: ref }).catch(rethrowGitError);
-    base = { ref, commit: info.baseCommit };
+    base = { ref, commit: info.baseCommit, setupCommand: repository.setupCommand, checks: repository.checks };
   }
   await db.transaction(async (tx) => {
     const [task] = await tx

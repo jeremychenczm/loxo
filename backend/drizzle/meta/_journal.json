@@ -358,6 +358,13 @@
       "when": 1795481333071,
       "tag": "0050_package-resolves",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795613034099,
+      "tag": "0051_candidates-checks-findings",
+      "breakpoints": true
     }
   ]
 }

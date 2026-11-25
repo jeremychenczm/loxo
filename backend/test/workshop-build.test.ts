@@ -14,6 +14,7 @@ import { setPlatformRetryBackoffForTests } from '../src/modules/workshop/platfor
 import { checkInvariants, type InvariantId } from '../scripts/chaos/invariants';
 import { git, initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 import { scriptedHost } from './support/scripted-host';
+import { setWorkshopPhaseLimitForTests } from '../src/modules/workshop/advance';
 
 /**
  * Build on a repository: each package is branched in its owner's worktree,
@@ -100,6 +101,7 @@ async function mergeRecorded(taskId: string): Promise<Map<string, number>> {
 }
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setPlatformRetryBackoffForTests(0);
   setTaskHostFactoryForTests((req) =>
@@ -148,6 +150,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  setWorkshopPhaseLimitForTests(null);
   setTaskHostFactoryForTests(null);
   setPlatformRetryBackoffForTests(null);
   removeSandbox(sandbox);

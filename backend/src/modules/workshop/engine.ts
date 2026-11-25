@@ -1,4 +1,5 @@
 import type {
+  CandidateStatus,
   DispatchPurpose,
   PlanSource,
   DispatchStatus,
@@ -102,6 +103,25 @@ export interface QuarantineView {
 
 export type RecoveryOpKind = 'reset_to_before' | 'reconcile_worktree';
 
+/** The latest candidate recorded for the task. */
+export interface CandidateView {
+  id: string;
+  version: number;
+  cycle: number;
+  round: number;
+  status: CandidateStatus;
+}
+
+export type CheckOpKind = 'record_candidate' | 'run_checks';
+
+export function recordCandidateKey(cycle: number, round: number): string {
+  return `record_candidate:${cycle}:${round}`;
+}
+
+export function runChecksKey(candidateId: string): string {
+  return `run_checks:${candidateId}`;
+}
+
 export function recoveryOpKey(kind: RecoveryOpKind, runId: string): string {
   return `${kind === 'reset_to_before' ? 'reset' : 'reconcile'}:${runId}`;
 }
@@ -142,6 +162,8 @@ export interface WorkshopState {
   opFailedAtMs: Record<string, number>;
   /** Quarantined member worktrees. */
   quarantines: QuarantineView[];
+  /** The latest candidate; null before the first is recorded. */
+  candidate: CandidateView | null;
   /** The frozen base commit; null without a repository. */
   baseCommit: string | null;
   /** The integration worktree's head as last recorded; null without a repository. */
@@ -201,6 +223,7 @@ export type Action =
     }
   | { type: 'retry_op'; opKey: string }
   | { type: 'recover_worktree'; kind: RecoveryOpKind; workspaceId: string; runId: string; opKey: string }
+  | { type: 'check_op'; kind: CheckOpKind; opKey: string; candidateId?: string }
   | { type: 'reassign_package'; packageKey: string; agentId: string }
   | { type: 'skip_package'; packageKey: string }
   | { type: 'transition'; from: WorkshopPhase | null; to: WorkshopPhase; cycle: number; round: number; cause: Record<string, unknown> }
@@ -256,8 +279,11 @@ export function decide(state: WorkshopState, settings: EngineSettings): Action[]
   if (state.phase === 'brief') return decideBrief(state);
   const recovery = decideQuarantines(state);
   if (recovery.stop) return [recovery.stop];
+  if (state.phase === 'check') return [...recovery.actions, ...decideCheck(state)];
+  // TODO(workshop): schedule fix packages (W6.2).
+  if (state.phase === 'fix') return recovery.actions;
   const spec = agentPhase(state.phase);
-  // Platform phases (check, approval, merge) arrive with their steps.
+  // Platform phases (approval, merge) arrive with their steps.
   if (!spec) return recovery.actions;
   if (state.phase === 'build') return [...recovery.actions, ...decideBuild(state, spec, settings, recovery.held)];
   return [...recovery.actions, ...decideAgentPhase(state, spec, settings)];
@@ -303,6 +329,32 @@ function decideQuarantines(state: WorkshopState): { actions: Action[]; held: Set
     else if (choice === 'discard' && q.canDiscard) recover(q, 'reset_to_before');
   }
   return { actions, held };
+}
+
+/**
+ * Check takes the integration head as this round's candidate and has the
+ * platform run the checks against it. A candidate that passes goes on to
+ * Verify (to Approval in a solo workshop); one that fails goes to Fix, a new
+ * cycle, with its failed checks as findings. Without a repository there is
+ * nothing to check.
+ */
+function decideCheck(state: WorkshopState): Action[] {
+  const nextPhase = state.playbook === 'solo' ? 'approval' : 'verify';
+  if (!state.hasRepository) return [transition(state, nextPhase, 0, { settled: 'check', checks: 'none' })];
+  const c = state.candidate;
+  const current = c && c.status !== 'void' && c.cycle === state.cycle && c.round >= state.round ? c : null;
+  if (!current) {
+    const opKey = recordCandidateKey(state.cycle, state.round);
+    return state.packageOps[opKey] ? [] : [{ type: 'check_op', kind: 'record_candidate', opKey }];
+  }
+  if (current.status === 'checking') {
+    const opKey = runChecksKey(current.id);
+    return state.packageOps[opKey] ? [] : [{ type: 'check_op', kind: 'run_checks', opKey, candidateId: current.id }];
+  }
+  if (current.status === 'passed') return [transition(state, nextPhase, 0, { settled: 'check', candidate: current.version })];
+  return [
+    { type: 'transition', from: 'check', to: 'fix', cycle: state.cycle + 1, round: 0, cause: { settled: 'check', candidate: current.version, checks: 'failed' } },
+  ];
 }
 
 /** Dispatches whose work a person discarded from a quarantined worktree: reported, but to be done again. */

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
 import type { Tx } from '../../db/client';
 import {
+  candidates,
   dispatchReports,
   dispatches,
   humanRequests,
@@ -12,6 +13,7 @@ import {
   workspaces,
   type Plan,
   type PlatformOpStatus,
+  type RepositoryCheck,
   type Task,
   type WorkshopPhase,
 } from '../../db/schema';
@@ -20,6 +22,7 @@ import {
   PACKAGE_OP_KINDS,
   type DispatchView,
   type MemberView,
+  type CandidateView,
   type PackageView,
   type QuarantineView,
   PlanView,
@@ -41,6 +44,9 @@ export interface WorkshopSnapshot {
   signers: string[];
   parallelism: number;
   playbook: 'build' | 'solo';
+  /** The repository's setup command and checks when the workshop started; absent on snapshots from before checks ran. */
+  setupCommand?: string | null;
+  checks?: RepositoryCheck[];
 }
 
 export function snapshotOf(task: Pick<Task, 'snapshot'>): WorkshopSnapshot | null {
@@ -91,7 +97,12 @@ async function packageOpsOf(
   const rows = await tx
     .select({ opKey: platformOps.opKey, status: platformOps.status, updatedAt: platformOps.updatedAt })
     .from(platformOps)
-    .where(and(eq(platformOps.taskId, taskId), inArray(platformOps.kind, [...PACKAGE_OP_KINDS, 'reset_to_before', 'reconcile_worktree'])));
+    .where(
+      and(
+        eq(platformOps.taskId, taskId),
+        inArray(platformOps.kind, [...PACKAGE_OP_KINDS, 'reset_to_before', 'reconcile_worktree', 'record_candidate', 'run_checks'])
+      )
+    );
   return {
     statuses: Object.fromEntries(rows.map((r) => [r.opKey, r.status])),
     failedAtMs: Object.fromEntries(rows.filter((r) => r.status === 'failed').map((r) => [r.opKey, r.updatedAt.getTime()])),
@@ -151,6 +162,11 @@ async function quarantinesOf(tx: Tx, taskId: string): Promise<QuarantineView[]> 
     canDiscard: r.can_discard === true,
     awaitingRetry: r.awaiting_retry,
   }));
+}
+
+async function latestCandidate(tx: Tx, taskId: string): Promise<CandidateView | null> {
+  const [row] = await tx.select().from(candidates).where(eq(candidates.taskId, taskId)).orderBy(desc(candidates.version)).limit(1);
+  return row ? { id: row.id, version: row.version, cycle: row.cycle, round: row.round, status: row.status } : null;
 }
 
 /** Active members in speaking order, for a workshop that has not frozen its snapshot yet. */
@@ -263,6 +279,7 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
     packageOps: ops.statuses,
     opFailedAtMs: ops.failedAtMs,
     quarantines: await quarantinesOf(tx, task.id),
+    candidate: await latestCandidate(tx, task.id),
     baseCommit: snapshot?.baseCommit ?? null,
     integrationHead: await integrationHeadOf(tx, task),
     nowMs: Number(clock!.now_ms),

@@ -13,6 +13,7 @@ import {
 } from '../../db/schema';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { findRepository, getWorkspace } from '../code-workspaces/workspace.service';
+import { recordCandidate, runChecks } from './checks';
 import { conflictFilesOf } from './conflicts';
 import type { PlatformOpHandler } from './platform-ops';
 
@@ -302,6 +303,8 @@ export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> 
   begin_resolve: beginResolve,
   finish_resolve: finishResolve,
   park_package: parkPackage,
+  record_candidate: recordCandidate,
+  run_checks: runChecks,
   reset_to_before: resetToBefore,
   reconcile_worktree: reconcileWorktree,
   cleanup,

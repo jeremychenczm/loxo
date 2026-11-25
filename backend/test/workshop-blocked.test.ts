@@ -29,6 +29,7 @@ import { setPlatformOpHandlerForTests, setPlatformRetryBackoffForTests } from '.
 import { checkInvariants, type InvariantId } from '../scripts/chaos/invariants';
 import { git, initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 import { scriptedHost } from './support/scripted-host';
+import { setWorkshopPhaseLimitForTests } from '../src/modules/workshop/advance';
 
 /**
  * Packages that cannot go on, on a real repository: a package its owner
@@ -87,6 +88,7 @@ const OTHER_INVARIANTS: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'IN
 const integrationViolations = () => checkInvariants({ db: pool, cycleMs: 1_000, maxAttempts: 3, skip: OTHER_INVARIANTS });
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setPlatformRetryBackoffForTests(0);
   setTaskHostFactoryForTests((req) =>
@@ -156,6 +158,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  setWorkshopPhaseLimitForTests(null);
   setTaskHostFactoryForTests(null);
   setPlatformRetryBackoffForTests(null);
   removeSandbox(sandbox);

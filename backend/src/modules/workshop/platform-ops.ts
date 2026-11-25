@@ -25,6 +25,7 @@ import {
   type WorktreeObservation,
 } from './platform-op-kinds';
 import type { RunLease } from '../ownership/lease';
+import { writeCandidate, writeChecks, type CandidateObservation, type CheckObservation } from './checks';
 import { PACKAGE_OP_KINDS } from './engine';
 import { createQueuedRun, worktreeGateKey } from '../runs/runs.service';
 
@@ -247,6 +248,10 @@ export async function notePlatformRunEnded(
     if (pkg) await applyPackageObservation(tx, op.taskId, pkg);
     const integration = ending.result.integration as IntegrationObservation | undefined;
     if (integration) await recordIntegration(tx, op, integration);
+    const candidate = ending.result.candidate as CandidateObservation | undefined;
+    if (candidate) await writeCandidate(tx, op, candidate);
+    const checks = ending.result.checks as CheckObservation[] | undefined;
+    if (checks) await writeChecks(tx, op, checks);
     return { taskId: op.taskId, retry: null };
   }
   if (run.attempt < config.runMaxAttempts) {

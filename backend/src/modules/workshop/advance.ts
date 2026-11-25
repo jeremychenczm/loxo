@@ -6,6 +6,7 @@ import { db, type Tx } from '../../db/client';
 import { canonicalJson } from '../../lib/canonical-json';
 import {
   agents,
+  candidates,
   dispatches,
   humanRequests,
   phaseTransitions,
@@ -14,6 +15,7 @@ import {
   tasks,
   workPackages,
   workspaces,
+  type RepositoryCheck,
   type Run,
   type Task,
   type TaskStatus,
@@ -106,13 +108,41 @@ export async function advanceTask(taskId: string): Promise<AdvanceResult> {
   }
 }
 
+const PHASE_ORDER: readonly WorkshopPhase[] = [
+  'brief',
+  'explore',
+  'plan',
+  'plan_review',
+  'build',
+  'check',
+  'verify',
+  'triage',
+  'fix',
+  'sign_off',
+  'approval',
+  'merge',
+  'done',
+];
+let phaseLimit: WorkshopPhase | null = null;
+
+/** Test seam: workshops go no further than `phase` (they can still stop); null lifts the limit. */
+export function setWorkshopPhaseLimitForTests(phase: WorkshopPhase | null): void {
+  phaseLimit = phase;
+}
+
+function withinLimit(actions: Action[]): Action[] {
+  if (!phaseLimit) return actions;
+  const last = PHASE_ORDER.indexOf(phaseLimit);
+  return actions.filter((a) => a.type !== 'transition' || a.to === 'stopped' || PHASE_ORDER.indexOf(a.to) <= last);
+}
+
 async function advanceWithin(tx: Tx, taskId: string): Promise<AdvanceResult> {
   const applied: Action[] = [];
   const queued: Run[] = [];
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for('update');
     if (!task || task.playbook === 'legacy') return { applied, queued };
-    const actions = decide(await loadWorkshopState(tx, task), engineSettings());
+    const actions = withinLimit(decide(await loadWorkshopState(tx, task), engineSettings()));
     if (actions.length === 0) {
       await tx
         .update(tasks)
@@ -183,8 +213,15 @@ async function openEngineRequest(
   });
 }
 
-/** Freezes what the workshop works from; the base commit is resolved by the caller, outside the transaction. */
-export async function freezeSnapshot(tx: Tx, task: Task, base: { ref: string | null; commit: string | null }): Promise<void> {
+export interface FrozenRepository {
+  ref: string | null;
+  commit: string | null;
+  setupCommand?: string | null;
+  checks?: RepositoryCheck[];
+}
+
+/** Freezes what the workshop works from; the base commit and checks are read by the caller, outside the transaction. */
+export async function freezeSnapshot(tx: Tx, task: Task, base: FrozenRepository): Promise<void> {
   const roster = await liveRoster(tx, task.id);
   const leadAgentId = task.leadAgentId ?? roster[0]!;
   const snapshot: WorkshopSnapshot = {
@@ -198,6 +235,8 @@ export async function freezeSnapshot(tx: Tx, task: Task, base: { ref: string | n
     signers: roster,
     parallelism: task.parallelism ?? Math.min(roster.length, config.workshopMaxParallelism),
     playbook: task.playbook === 'solo' ? 'solo' : 'build',
+    setupCommand: base.setupCommand ?? null,
+    checks: base.checks ?? [],
   };
   const hash = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
   await tx
@@ -323,6 +362,9 @@ async function applyAction(tx: Tx, task: Task, action: Action, queued: Run[]): P
       if (op) queued.push(await queuePlatformRun(tx, task.userId, op, { attempt: 1, reason: `Retrying platform operation ${op.kind} at a person's request` }));
       return;
     }
+    case 'check_op':
+      queued.push(...(await requestCheckOp(tx, task, action)));
+      return;
     case 'recover_worktree': {
       // Exempt from the quarantine at admission; settling it releases the worktree.
       const { run } = await requestPlatformOp(tx, {
@@ -495,7 +537,62 @@ async function requestPackageOp(tx: Tx, task: Task, action: Extract<Action, { ty
   return run ? [run] : [];
 }
 
-/** Once a workshop ends, its members' worktrees go; the integration worktree stays for its merge or a person. */
+/**
+ * record_candidate runs in the integration worktree; run_checks in the
+ * task's check worktree, whose row is made the first time, detached at the
+ * candidate. Keyed by the engine, so asking again queues nothing.
+ */
+async function requestCheckOp(tx: Tx, task: Task, action: Extract<Action, { type: 'check_op' }>): Promise<Run[]> {
+  const [integration] = await tx
+    .select()
+    .from(workspaces)
+    .where(and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'integration'), LIVE_WORKTREE));
+  if (!integration) throw new Error('The workshop has no integration worktree to take a candidate from');
+  let workspaceId = integration.id;
+  const args: Record<string, unknown> = { cycle: task.cycle, round: task.round };
+  if (action.kind === 'run_checks') {
+    const [candidate] = await tx.select().from(candidates).where(eq(candidates.id, action.candidateId!));
+    if (!candidate) throw new Error('The candidate to check does not exist');
+    args.candidateId = candidate.id;
+    const [existing] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'check'), LIVE_WORKTREE));
+    workspaceId =
+      existing?.id ??
+      (
+        await tx
+          .insert(workspaces)
+          .values({
+            userId: task.userId,
+            taskId: task.id,
+            repositoryId: integration.repositoryId,
+            kind: 'check',
+            agentId: null,
+            worktreePath: path.join(path.dirname(integration.worktreePath), 'check'),
+            branchName: null,
+            currentBranch: null,
+            baseRef: integration.baseRef,
+            baseCommit: candidate.commit,
+            status: 'preparing',
+          })
+          .returning({ id: workspaces.id })
+      )[0]!.id;
+  }
+  const { run } = await requestPlatformOp(tx, {
+    userId: task.userId,
+    taskId: task.id,
+    opKey: action.opKey,
+    kind: action.kind,
+    args,
+    workspaceId,
+    phase: 'check',
+    cycle: task.cycle,
+  });
+  return run ? [run] : [];
+}
+
+/** Once a workshop ends, its members' and check worktrees go; the integration worktree stays for its merge or a person. */
 async function cleanupWorktrees(tx: Tx, task: Task): Promise<Run[]> {
   const rows = await tx
     .select()
@@ -503,7 +600,7 @@ async function cleanupWorktrees(tx: Tx, task: Task): Promise<Run[]> {
     .where(
       and(
         eq(workspaces.taskId, task.id),
-        eq(workspaces.kind, 'member'),
+        inArray(workspaces.kind, ['member', 'check']),
         notInArray(workspaces.status, ['merged', 'retained', 'abandoned'])
       )
     );

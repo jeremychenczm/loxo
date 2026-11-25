@@ -23,6 +23,7 @@ import { planHash } from '../src/modules/workshop/plans';
 import { formatMaterials } from '../src/modules/runner/turn-context';
 import { sampleReport } from './support/reports';
 import { scriptedHost } from './support/scripted-host';
+import { setWorkshopPhaseLimitForTests } from '../src/modules/workshop/advance';
 
 /**
  * Plan and plan review end to end: the lead's plan is recorded as a version,
@@ -87,6 +88,7 @@ const reviewRounds = async (taskId: string) =>
   [...new Set((await db.select().from(dispatches).where(and(eq(dispatches.taskId, taskId), eq(dispatches.phase, 'plan_review')))).map((d) => d.round))];
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setTaskHostFactoryForTests((req) =>
     scriptedHost(async ({ prompt }) => {
@@ -123,6 +125,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  setWorkshopPhaseLimitForTests(null);
   setTaskHostFactoryForTests(null);
 });
 

@@ -8,6 +8,7 @@ import {
   workspaceRecoveryKey,
   questionsKey,
   type Action,
+  type CandidateView,
   type DispatchView,
   type EngineSettings,
   type PackageView,
@@ -48,6 +49,7 @@ function workshop(overrides: Partial<WorkshopState> = {}): WorkshopState {
     packageOps: {},
     opFailedAtMs: {},
     quarantines: [],
+    candidate: null,
     baseCommit: null,
     integrationHead: null,
     nowMs: 1_000_000,
@@ -128,6 +130,7 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
       case 'package_op':
       case 'retry_op':
       case 'recover_worktree':
+      case 'check_op':
         s.packageOps[a.opKey] = 'wanted';
         break;
       case 'reassign_package':
@@ -1183,5 +1186,55 @@ describe('workshop engine: quarantined worktrees', () => {
     expect(r.actions).toMatchObject([{ kind: 'workspace_recovery', choices: ['keep', 'stop'] }]);
     // A discard answer for a worktree with nothing to go back to does nothing.
     expect(decide(answer(r.next, workspaceRecoveryKey(quarantine()), 'discard'), settings)).toEqual([]);
+  });
+});
+
+describe('workshop engine: check', () => {
+  const checking = (overrides: Partial<WorkshopState> = {}) =>
+    building([pkg('api', LEAD, [], 'integrated')], { phase: 'check', integrationHead: 'i1', ...overrides });
+  const candidate = (status: CandidateView['status'], overrides: Partial<CandidateView> = {}): CandidateView => ({
+    id: 'c1',
+    version: 1,
+    cycle: 0,
+    round: 0,
+    status,
+    ...overrides,
+  });
+
+  it('takes the integration head as a candidate, has its checks run, then goes to Verify once they pass', () => {
+    let r = step(checking());
+    expect(r.actions).toEqual([{ type: 'check_op', kind: 'record_candidate', opKey: 'record_candidate:0:0' }]);
+    expect(decide(r.next, settings)).toEqual([]);
+    r = step({ ...r.next, candidate: candidate('checking') });
+    expect(r.actions).toEqual([{ type: 'check_op', kind: 'run_checks', opKey: 'run_checks:c1', candidateId: 'c1' }]);
+    expect(decide(r.next, settings)).toEqual([]);
+    expect(decide({ ...r.next, candidate: candidate('passed') }, settings)).toEqual([
+      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 0, cause: { settled: 'check', candidate: 1 } },
+    ]);
+  });
+
+  it('sends a candidate whose checks failed to Fix in a new cycle', () => {
+    expect(decide(checking({ candidate: candidate('failed') }), settings)).toEqual([
+      { type: 'transition', from: 'check', to: 'fix', cycle: 1, round: 0, cause: { settled: 'check', candidate: 1, checks: 'failed' } },
+    ]);
+  });
+
+  it('records a new candidate when the latest is void or from an earlier cycle or round', () => {
+    expect(decide(checking({ candidate: candidate('void') }), settings)).toEqual([
+      { type: 'check_op', kind: 'record_candidate', opKey: 'record_candidate:0:0' },
+    ]);
+    expect(decide(checking({ cycle: 1, candidate: candidate('failed') }), settings)).toEqual([
+      { type: 'check_op', kind: 'record_candidate', opKey: 'record_candidate:1:0' },
+    ]);
+    expect(decide(checking({ round: 2, candidate: candidate('passed', { round: 1 }) }), settings)).toEqual([
+      { type: 'check_op', kind: 'record_candidate', opKey: 'record_candidate:0:2' },
+    ]);
+  });
+
+  it('goes straight on without a repository, and to Approval in a solo workshop', () => {
+    expect(decide(workshop({ phase: 'check' }), settings)).toEqual([
+      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 0, cause: { settled: 'check', checks: 'none' } },
+    ]);
+    expect(decide(checking({ playbook: 'solo', candidate: candidate('passed') }), settings)).toMatchObject([{ to: 'approval' }]);
   });
 });

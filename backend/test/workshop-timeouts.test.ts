@@ -15,7 +15,7 @@ import { takeOverRun } from '../src/modules/ownership/takeover';
 import { admitRun, ownerOf, settleRun } from '../src/modules/runs/runs.service';
 import { setTaskHostFactoryForTests } from '../src/modules/runs/task-run';
 import { drainRunsForTests } from '../src/modules/runs/wake';
-import { advanceTask, setWorkshopRunStarterForTests } from '../src/modules/workshop/advance';
+import { advanceTask, setWorkshopPhaseLimitForTests, setWorkshopRunStarterForTests } from '../src/modules/workshop/advance';
 import { agentPhase } from '../src/modules/workshop/phases';
 import { sampleReport } from './support/reports';
 import { scriptedHost } from './support/scripted-host';
@@ -80,6 +80,7 @@ async function until(check: () => Promise<boolean>, timeoutMs = 10_000): Promise
 }
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   const reg = await request(app).post('/auth/register').send({
     email: 'timeouts@example.com',
@@ -98,6 +99,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  setWorkshopPhaseLimitForTests(null);
   await drainRunsForTests();
 });
 

@@ -11,7 +11,7 @@ import { workspaceLeaf } from '../src/modules/code-workspaces/branch-name';
 import { submitDispatchReport, submitResult } from '../src/modules/control-plane/tools';
 import { setTaskHostFactoryForTests } from '../src/modules/runs/task-run';
 import { drainRunsForTests } from '../src/modules/runs/wake';
-import { advanceTask, stopWorkshopWithin } from '../src/modules/workshop/advance';
+import { advanceTask, setWorkshopPhaseLimitForTests, stopWorkshopWithin } from '../src/modules/workshop/advance';
 import { agentPhase } from '../src/modules/workshop/phases';
 import { setPlatformRetryBackoffForTests } from '../src/modules/workshop/platform-ops';
 import { storage } from '../src/storage/layout';
@@ -56,6 +56,7 @@ const worktreesOf = (taskId: string) => db.select().from(workspaces).where(eq(wo
 const taskRow = async (id: string) => (await db.select().from(tasks).where(eq(tasks.id, id)))[0]!;
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setPlatformRetryBackoffForTests(0);
   setTaskHostFactoryForTests((req) =>
@@ -97,6 +98,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  setWorkshopPhaseLimitForTests(null);
   setTaskHostFactoryForTests(null);
   setPlatformRetryBackoffForTests(null);
   removeSandbox(sandbox);
@@ -156,6 +158,8 @@ describe('a workshop on a repository', () => {
       ['branch_package', 'done', lead.id],
       ['checkpoint', 'done', lead.id],
       ['integrate', 'done', integration.id],
+      // Check takes the integration head as the candidate.
+      ['record_candidate', 'done', integration.id],
     ]);
     expect(task.phase).toBe('check');
   });

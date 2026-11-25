@@ -11,6 +11,7 @@ import { drainRunsForTests } from '../src/modules/runs/wake';
 import { agentPhase } from '../src/modules/workshop/phases';
 import { sampleReport } from './support/reports';
 import { scriptedHost } from './support/scripted-host';
+import { setWorkshopPhaseLimitForTests } from '../src/modules/workshop/advance';
 
 /**
  * A workshop driven end to end through admission, the task runner and the
@@ -24,6 +25,7 @@ const seen: { phase: string; agent: string; permission: TurnPermission }[] = [];
 const auth = () => ({ Authorization: `Bearer ${token}` });
 
 beforeAll(async () => {
+  setWorkshopPhaseLimitForTests('check');
   await pool.query('TRUNCATE TABLE users CASCADE');
   setTaskHostFactoryForTests((req) =>
     scriptedHost(async (turn) => {
@@ -51,6 +53,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  setWorkshopPhaseLimitForTests(null);
   await drainRunsForTests();
   setTaskHostFactoryForTests(null);
 });
