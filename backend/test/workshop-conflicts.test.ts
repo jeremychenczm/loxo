@@ -4,9 +4,10 @@ import { and, asc, eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client';
-import { agents, dispatches, integrations, runs, tasks, workPackages, workspaces, type Agent } from '../src/db/schema';
+import { agents, dispatches, integrations, platformOps, runs, tasks, workPackages, workspaces, type Agent } from '../src/db/schema';
 import { createApp } from '../src/http/app';
 import { getTaskSnapshot, submitDispatchReport, submitResult } from '../src/modules/control-plane/tools';
+import { armCrashPointForTests, type CrashPoint } from '../src/modules/ownership/crash-points';
 import { setTaskHostFactoryForTests } from '../src/modules/runs/task-run';
 import { drainRunsForTests } from '../src/modules/runs/wake';
 import { agentPhase } from '../src/modules/workshop/phases';
@@ -63,7 +64,8 @@ const pkg = (key: string, owner: string) => ({
 
 let names: [string, string] = ['', ''];
 
-const OTHER_INVARIANTS: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10'];
+// Held at Check by the phase limit, so only the integration history is checked here.
+const OTHER_INVARIANTS: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-11', 'INV-12', 'INV-13', 'INV-15'];
 const integrationViolations = () => checkInvariants({ db: pool, cycleMs: 1_000, maxAttempts: 3, skip: OTHER_INVARIANTS });
 
 beforeAll(async () => {
@@ -222,6 +224,65 @@ describe('conflicting packages', () => {
     expect(await git(cwd, 'ls-files')).toBe('README.md\napi.txt\nshared.txt\nui.txt');
     expect(await git(cwd, 'status', '--porcelain')).toBe('');
     // The chaos checker's integration-history rule holds on the real thing.
+    expect(await integrationViolations()).toEqual([]);
+  });
+
+  it('merges and resolves once when the platform dies after a merge and before a resolution commit', { timeout: T }, async () => {
+    names = ['Crash Lead', 'Crash Peer'];
+    const { taskId } = await newWorkshop(names);
+    const fired: CrashPoint[] = [];
+    const once = (point: CrashPoint) => {
+      const disarm = armCrashPointForTests(point, () => {
+        fired.push(point);
+        disarm();
+        throw new Error(`crash point ${point}`);
+      });
+      return disarm;
+    };
+    const disarms = [once('integrate.after_merge'), once('resolve.before_commit')];
+    try {
+      await request(app).post(`/api/tasks/${taskId}/start`).set(auth());
+      await drainRunsForTests();
+    } finally {
+      for (const disarm of disarms) disarm();
+    }
+    expect(fired).toEqual(['integrate.after_merge', 'resolve.before_commit']);
+
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+    expect(task!.phase).toBe('check');
+    const rows = await db.select().from(integrations).where(eq(integrations.taskId, taskId)).orderBy(asc(integrations.createdAt));
+    expect(rows.map((r) => r.outcome)).toEqual(['merged', 'conflicted', 'merged']);
+    const [first, clash, after] = rows;
+    // Each operation that died ran again and landed one result.
+    const ops = await db.select().from(platformOps).where(eq(platformOps.taskId, taskId));
+    const runsOf = async (kind: string, packageKey: string) => {
+      const op = ops.find((o) => o.kind === kind && o.args.packageKey === packageKey)!;
+      return (await db.select().from(runs).where(eq(runs.opId, op.id)).orderBy(asc(runs.attempt))).map((r) => r.status);
+    };
+    expect(await runsOf('integrate', first!.packageKey)).toEqual(['failed', 'succeeded']);
+    expect(await runsOf('finish_resolve', clash!.packageKey)).toEqual(['failed', 'succeeded']);
+
+    // The retried merge was not made twice: the first package went in once, with the merge the dead run made.
+    const [integration] = await db
+      .select()
+      .from(workspaces)
+      .where(and(eq(workspaces.taskId, taskId), eq(workspaces.kind, 'integration')));
+    const cwd = integration!.worktreePath;
+    expect(await git(cwd, 'rev-list', '--first-parent', `${base}..HEAD`)).toBe(`${after!.mergeCommit}
+${first!.mergeCommit}`);
+    expect(await git(cwd, 'rev-parse', `${first!.mergeCommit}^2`)).toBe(first!.packageHead);
+    // The resolution was committed once, with both parents.
+    const [resolved] = await db
+      .select()
+      .from(workPackages)
+      .where(and(eq(workPackages.taskId, taskId), eq(workPackages.key, clash!.packageKey)));
+    expect(resolved).toMatchObject({ status: 'integrated', resolves: 1 });
+    expect(await git(cwd, 'rev-parse', `${resolved!.headCommit}^1`, `${resolved!.headCommit}^2`)).toBe(
+      `${clash!.packageHead}
+${first!.mergeCommit}`
+    );
+    expect(await git(cwd, 'rev-list', '--count', `${clash!.packageHead}..${resolved!.headCommit}`, `^${first!.mergeCommit}`)).toBe('1');
+    expect(await git(cwd, 'show', 'HEAD:shared.txt')).toBe('api and ui');
     expect(await integrationViolations()).toEqual([]);
   });
 });

@@ -23,7 +23,9 @@ import { parseScenario, type Scenario, type Step, type TurnScript } from './scen
  * unless the process dies first. Each line names the run and owner epoch
  * read from the control-plane token, and the host:port of the control plane
  * that issued it, so a checker outside the database can tell whether two
- * executions overlapped or one outlived the backend it worked for.
+ * executions overlapped or one outlived the backend it worked for. A "saw"
+ * line records what the agent was given: the prompt text and each MCP tool
+ * result, so a checker can tell what an agent could have known and when.
  */
 
 class TurnCancelled extends Error {}
@@ -40,6 +42,8 @@ interface SessionState {
   turn: AbortController | null;
   /** Permission mode; in `auto` permission steps approve themselves. */
   mode: string;
+  /** Records what the turn in flight was given, when witnessing. */
+  saw: (text: string) => void;
 }
 
 function fail(err: unknown): never {
@@ -103,35 +107,62 @@ function httpServers(servers: unknown): HttpMcpServer[] {
 
 const MCP_CALL_TIMEOUT_MS = 30_000;
 
-async function callTool(state: SessionState, tool: string, args: Record<string, unknown>) {
+/** Fills {{cwdName}} in a scripted string, or in every string of a scripted value. */
+function fillIn<T>(value: T, cwd: string): T {
+  const name = path.basename(path.resolve(cwd));
+  const fill = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? v.split('{{cwdName}}').join(name)
+      : Array.isArray(v)
+        ? v.map(fill)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]))
+          : v;
+  return fill(value) as T;
+}
+
+type McpReply = { ok: true; result: Record<string, unknown> } | { ok: false; text: string };
+
+async function mcpRequest(state: SessionState, method: string, params: Record<string, unknown>): Promise<McpReply> {
   const server = state.mcp[0];
   if (!server) return { ok: false, text: 'No HTTP MCP server in this session' };
   try {
     const res = await fetch(server.url, {
       method: 'POST',
       headers: { ...server.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(MCP_CALL_TIMEOUT_MS),
     });
     const body = await res.text();
     if (!res.ok) return { ok: false, text: `HTTP ${res.status}: ${body}` };
-    const reply = JSON.parse(body) as {
-      result?: { isError?: boolean; content?: { type: string; text?: string }[] };
-      error?: { message: string };
-    };
+    const reply = JSON.parse(body) as { result?: Record<string, unknown>; error?: { message: string } };
     if (reply.error) return { ok: false, text: reply.error.message };
-    const text = (reply.result?.content ?? []).map((c) => c.text ?? '').join('');
-    return { ok: reply.result?.isError !== true, text };
+    return { ok: true, result: reply.result ?? {} };
   } catch (err) {
     return { ok: false, text: err instanceof Error ? err.message : String(err) };
   }
 }
 
+async function callTool(state: SessionState, tool: string, args: Record<string, unknown>) {
+  const reply = await mcpRequest(state, 'tools/call', { name: tool, arguments: args });
+  if (!reply.ok) return reply;
+  const result = reply.result as { isError?: boolean; content?: { type: string; text?: string }[] };
+  const text = (result.content ?? []).map((c) => c.text ?? '').join('');
+  return { ok: result.isError !== true, text };
+}
+
+async function offersTool(state: SessionState, tool: string): Promise<boolean> {
+  const reply = await mcpRequest(state, 'tools/list', {});
+  if (!reply.ok) return false;
+  const tools = (reply.result as { tools?: { name: string }[] }).tools ?? [];
+  return tools.some((t) => t.name === tool);
+}
+
 const RUN_TOKEN = /^Bearer srt_([0-9a-f-]{36})_(\d+)_/;
 const WITNESS_BEAT_MS = 50;
 
-/** Starts witnessing a prompt; the returned function writes the end line. */
-function witness(state: SessionState): () => void {
+/** Starts witnessing a prompt and points `state.saw` at it; the returned function writes the end line. */
+function witness(state: SessionState, prompt: string): () => void {
   const dir = process.env.LOXO_FAKE_AGENT_WITNESS_DIR;
   if (!dir) return () => {};
   const server = state.mcp[0];
@@ -143,12 +174,15 @@ function witness(state: SessionState): () => void {
     pid: process.pid,
   };
   const file = path.join(dir, `${process.pid}.jsonl`);
-  const write = (mark: 'start' | 'beat' | 'end') =>
-    fs.appendFileSync(file, `${JSON.stringify({ ...base, t: Date.now(), mark })}\n`);
+  const write = (mark: 'start' | 'beat' | 'end' | 'saw', text?: string) =>
+    fs.appendFileSync(file, `${JSON.stringify({ ...base, t: Date.now(), mark, ...(text === undefined ? {} : { text }) })}\n`);
   write('start');
+  write('saw', prompt);
+  state.saw = (text) => write('saw', text);
   const beat = setInterval(() => write('beat'), WITNESS_BEAT_MS);
   return () => {
     clearInterval(beat);
+    state.saw = () => {};
     write('end');
   };
 }
@@ -251,7 +285,7 @@ async function play(
     } else if ('writeFile' in step) {
       const target = insideCwd(state.cwd, step.writeFile.path);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, step.writeFile.content);
+      fs.writeFileSync(target, fillIn(step.writeFile.content, state.cwd));
     } else if ('background' in step) {
       const pidFile = insideCwd(state.cwd, step.background.pidFile);
       const script = fileURLToPath(new URL('./idle-descendant.mjs', import.meta.url));
@@ -274,13 +308,18 @@ async function play(
         status: 'in_progress',
         rawInput: step.mcp.args,
       });
-      const result = await callTool(state, step.mcp.tool, step.mcp.args ?? {});
+      const result = await callTool(state, step.mcp.tool, fillIn(step.mcp.args ?? {}, state.cwd));
+      state.saw(result.text);
       await update({
         sessionUpdate: 'tool_call_update',
         toolCallId,
         status: result.ok ? 'completed' : 'failed',
         content: [{ type: 'content', content: { type: 'text', text: result.text } }],
       });
+    } else if ('whenOffered' in step) {
+      if (await offersTool(state, step.whenOffered.tool)) {
+        await play(step.whenOffered.steps, sessionId, state, client, signal);
+      }
     } else if ('repeat' in step) {
       for (let i = 0; i < step.repeat.times; i += 1) {
         await play(step.repeat.steps, sessionId, state, client, signal);
@@ -328,20 +367,20 @@ async function main(): Promise<void> {
     .onRequest(methods.agent.session.new, async ({ params }) => {
       sessionSeq += 1;
       const sessionId = `fake-${process.pid}-${sessionSeq}`;
-      sessions.set(sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode });
+      sessions.set(sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode, saw: () => {} });
       return { sessionId, modes: modeState(initialMode) };
     })
     .onRequest(methods.agent.session.load, async ({ params }) => {
       if (!scenario.loadSession) throw new Error('session/load is not supported');
       if (scenario.forgetSessions) throw new Error(`Unknown session ${params.sessionId}`);
-      sessions.set(params.sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode });
+      sessions.set(params.sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode, saw: () => {} });
       return { modes: modeState(initialMode) };
     })
     .onRequest(methods.agent.session.resume, async ({ params }) => {
       if (!scenario.resumeSession) throw new Error('session/resume is not supported');
       if (scenario.resumeSession === 'hang') await new Promise<never>(() => {});
       if (scenario.resumeSession === 'fail') throw new Error(`Unknown session ${params.sessionId}`);
-      sessions.set(params.sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode });
+      sessions.set(params.sessionId, { cwd: params.cwd, mcp: httpServers(params.mcpServers), turn: null, mode: initialMode, saw: () => {} });
       return { modes: modeState(initialMode) };
     })
     .onRequest(methods.agent.session.setMode, async ({ params }) => {
@@ -357,7 +396,10 @@ async function main(): Promise<void> {
       const turn = nextTurn();
       const controller = new AbortController();
       state.turn = controller;
-      const endWitness = witness(state);
+      const prompt = (params.prompt as { type: string; text?: string }[])
+        .map((block) => (block.type === 'text' ? (block.text ?? '') : ''))
+        .join('\n');
+      const endWitness = witness(state, prompt);
       try {
         await play(turn.steps, params.sessionId, state, client, controller.signal);
       } catch (err) {

@@ -25,6 +25,7 @@ import { getTaskSnapshot, submitDispatchReport, submitResult } from '../src/modu
 import { setTaskHostFactoryForTests } from '../src/modules/runs/task-run';
 import { drainRunsForTests } from '../src/modules/runs/wake';
 import { agentPhase } from '../src/modules/workshop/phases';
+import { armCrashPointForTests } from '../src/modules/ownership/crash-points';
 import { setPlatformRetryBackoffForTests } from '../src/modules/workshop/platform-ops';
 import { checkInvariants, type InvariantId } from '../scripts/chaos/invariants';
 import { git, initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
@@ -262,6 +263,33 @@ describe('sign-off, approval and merge', () => {
     expect(await git(repoDir, 'rev-parse', `${head}^1`)).toBe(outside);
     expect(await git(repoDir, 'rev-parse', `${head}^2`)).toBe(c2!.commit);
     expect(await git(repoDir, 'show', 'main:changelog.txt')).toBe('outside the workshop');
+    expect(await violations(taskId)).toEqual([]);
+  });
+
+  it('merges once when the merge landed but its run died before recording it', { timeout: T }, async () => {
+    const { taskId, repoDir } = await workshop();
+    const asked = await openRequest(taskId, 'approval');
+    const before = await git(repoDir, 'rev-parse', 'main');
+    let crashed = 0;
+    const disarm = armCrashPointForTests('merge.after_merge', () => {
+      crashed += 1;
+      disarm();
+      throw new Error('crash point merge.after_merge');
+    });
+    try {
+      await answer(asked!.id, 'approve');
+    } finally {
+      disarm();
+    }
+    expect(crashed).toBe(1);
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+    expect(task!.phase).toBe('done');
+    const [c] = await db.select().from(candidates).where(eq(candidates.taskId, taskId));
+    // One merge, by the first attempt; the retry found the candidate already in the base.
+    const head = await git(repoDir, 'rev-parse', 'main');
+    expect(await git(repoDir, 'rev-parse', `${head}^1`)).toBe(before);
+    expect(await git(repoDir, 'rev-parse', `${head}^2`)).toBe(c!.commit);
+    expect(c!.status).toBe('merged');
     expect(await violations(taskId)).toEqual([]);
   });
 

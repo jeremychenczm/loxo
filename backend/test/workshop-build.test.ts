@@ -221,7 +221,7 @@ describe('build on a repository', () => {
     expect(await git(integration.worktreePath, 'ls-files')).toBe('README.md\napi.txt\nui.txt');
     expect(await git(integration.worktreePath, 'rev-parse', 'HEAD^1', 'HEAD^2')).toBe(`${ui.startCommit}\n${ui.headCommit}`);
     // The chaos checker's integration-history rule holds on the real thing.
-    const others: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10'];
+    const others: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-11', 'INV-12', 'INV-13', 'INV-15'];
     expect(await checkInvariants({ db: pool, cycleMs: 1_000, maxAttempts: 3, skip: others })).toEqual([]);
   });
 

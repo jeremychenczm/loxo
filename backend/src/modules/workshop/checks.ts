@@ -22,6 +22,7 @@ import { childEnv } from '../../lib/child-env';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { findRepository, getWorkspace } from '../code-workspaces/workspace.service';
 import { newLaunchTag, resolveLauncher, underLauncher } from '../hosts/launcher/launcher';
+import { crashPoint } from '../ownership/crash-points';
 import { recordSessionStart } from '../runs/runs.service';
 import type { PlatformOpContext, PlatformOpHandler } from './platform-ops';
 import { snapshotOf } from './state';
@@ -222,6 +223,7 @@ export const runChecks: PlatformOpHandler = async (op, ctx) => {
     results.push({ name: SETUP_CHECK_NAME, command: setupCommand, reuseKey: keyOf(SETUP_CHECK_NAME, setupCommand), status, ...setup, reusedFrom: null });
     setupFailed = status !== 'passed';
   }
+  crashPoint('checks.after_setup');
   for (const check of configured) {
     const reused = known.get(check.name);
     if (reused) {

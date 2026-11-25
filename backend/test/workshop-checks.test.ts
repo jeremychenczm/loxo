@@ -4,9 +4,10 @@ import { and, asc, eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client';
-import { candidates, checkRuns, findings, platformOps, tasks, workspaces, type RepositoryCheck, type Workspace } from '../src/db/schema';
+import { candidates, checkRuns, findings, platformOps, runs, tasks, workspaces, type RepositoryCheck, type Workspace } from '../src/db/schema';
 import { createApp } from '../src/http/app';
 import { workspaceBranchName } from '../src/modules/code-workspaces/branch-name';
+import { armCrashPointForTests } from '../src/modules/ownership/crash-points';
 import { drainRunsForTests, startQueuedRuns } from '../src/modules/runs/wake';
 import { batchLine, checksDigest, MAX_CHECK_LOG_BYTES, runCheckCommand } from '../src/modules/workshop/checks';
 import { requestPlatformOp, setPlatformRetryBackoffForTests } from '../src/modules/workshop/platform-ops';
@@ -199,6 +200,42 @@ describe('checks', () => {
     expect(await git(worktree.worktreePath, 'rev-parse', 'HEAD')).toBe(c.commit);
     expect(await git(worktree.worktreePath, 'symbolic-ref', '-q', 'HEAD').catch(() => 'detached')).toBe('detached');
     expect(fs.existsSync(path.join(worktree.worktreePath, 'deps', 'ready.txt'))).toBe(true);
+  });
+
+  it('runs the setup again and each check once when the platform dies between them', { timeout: T }, async () => {
+    const quoted = (file: string) => JSON.stringify(file).replace(/"/g, "'");
+    const setupMarker = path.join(sandbox, `setup-${++counter}.txt`);
+    const checkMarker = path.join(sandbox, `check-${counter}.txt`);
+    const checks: RepositoryCheck[] = [
+      { name: 'counts', command: node(`require('fs').appendFileSync(${quoted(checkMarker)}, 'x')`), timeoutSeconds: 60 },
+    ];
+    const { taskId, integration } = await setUp(checks, node(`require('fs').appendFileSync(${quoted(setupMarker)}, 'x')`));
+    const c = await candidateOf(taskId, integration);
+    const worktree = await checkWorktree(taskId, integration);
+    let crashed = 0;
+    const disarm = armCrashPointForTests('checks.after_setup', () => {
+      crashed += 1;
+      disarm();
+      throw new Error('crash point checks.after_setup');
+    });
+    let op: Awaited<ReturnType<typeof settled>>;
+    try {
+      op = await settled(taskId, worktree.id, 'run_checks', `checks:${c.id}`, { candidateId: c.id });
+    } finally {
+      disarm();
+    }
+    expect(crashed).toBe(1);
+    expect(op.status).toBe('done');
+    const attempts = await db.select().from(runs).where(eq(runs.opId, op.id)).orderBy(asc(runs.attempt));
+    expect(attempts.map((r) => r.status)).toEqual(['failed', 'succeeded']);
+    // Nothing the dead attempt ran was kept: the setup ran twice, the check once, and each is on record once.
+    expect(fs.readFileSync(setupMarker, 'utf8')).toBe('xx');
+    expect(fs.readFileSync(checkMarker, 'utf8')).toBe('x');
+    expect((await runsOf(c.id)).map((r) => [r.name, r.status])).toEqual([
+      ['counts', 'passed'],
+      ['setup', 'passed'],
+    ]);
+    expect((await db.select().from(candidates).where(eq(candidates.id, c.id)))[0]!.status).toBe('passed');
   });
 
   it('reuses results for the same tree without running anything, and a passing candidate closes earlier check findings', { timeout: T }, async () => {

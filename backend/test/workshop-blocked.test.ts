@@ -84,7 +84,8 @@ async function answer(requestId: string, choice: string, note?: string) {
   await drainRunsForTests();
 }
 
-const OTHER_INVARIANTS: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10'];
+// Held at Check by the phase limit, so only the integration history is checked here.
+const OTHER_INVARIANTS: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-11', 'INV-12', 'INV-13', 'INV-15'];
 const integrationViolations = () => checkInvariants({ db: pool, cycleMs: 1_000, maxAttempts: 3, skip: OTHER_INVARIANTS });
 
 beforeAll(async () => {

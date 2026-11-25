@@ -13,6 +13,7 @@ import {
   type WorkspaceStatus,
 } from '../../db/schema';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
+import { crashPoint } from '../ownership/crash-points';
 import { findRepository, getWorkspace } from '../code-workspaces/workspace.service';
 import { recordCandidate, runChecks } from './checks';
 import { PLATFORM_IDENTITY } from './platform-identity';
@@ -209,6 +210,7 @@ const integrate: PlatformOpHandler = async (op) => {
     message: `Integrate package ${pkg.key}: ${pkg.title}`,
     identity: PLATFORM_IDENTITY,
   });
+  crashPoint('integrate.after_merge');
   const conflicted = merged.result === 'conflicted';
   const worktree: WorktreeObservation = { id: workspace.id, status: 'ready', headCommit: merged.head, lastError: null };
   const observed: PackageObservation = conflicted
@@ -256,6 +258,7 @@ const finishResolve: PlatformOpHandler = async (op) => {
   const pkg = await packageOf(op);
   const { branch, head, onto } = resolvable(pkg);
   const author = typeof op.args.author === 'string' && op.args.author ? op.args.author : 'A member';
+  crashPoint('resolve.before_commit');
   const { commit } = await localGitDriver.finishPackageMerge({
     worktreePath: workspace.worktreePath,
     branch,

@@ -33,6 +33,10 @@ export const CRASH_POINTS = [
   'handoff.before_commit',
   'handoff.after_commit',
   'workshop.after_advance',
+  'integrate.after_merge',
+  'resolve.before_commit',
+  'checks.after_setup',
+  'merge.after_merge',
 ] as const;
 
 export type CrashPoint = (typeof CRASH_POINTS)[number];

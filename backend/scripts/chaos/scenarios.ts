@@ -11,9 +11,9 @@ import type { Scenario } from '@swarmdev/fake-agent';
 export const RUN_KINDS = ['read', 'comment', 'submit', 'edit-clean', 'edit-dirty'] as const;
 
 /**
- * A workshop on a repository: platform runs prepare its worktrees, then its
- * members explore at once, each under its own worktree's gate. Kept out of
- * RUN_KINDS so the run-kind cells and controls stay as they were.
+ * A workshop on a repository, from its first worktree to its merge: two
+ * members side by side, two packages that conflict, the repository's checks.
+ * Kept out of RUN_KINDS so the run-kind cells and controls stay as they were.
  */
 export const WORKSHOP_KIND = 'workshop';
 export type RunKind = (typeof RUN_KINDS)[number] | typeof WORKSHOP_KIND;
@@ -22,6 +22,9 @@ export const ALL_KINDS: readonly RunKind[] = [...RUN_KINDS, WORKSHOP_KIND];
 export interface RunKindSpec {
   /** Bind the task to a repository, so the run gets a worktree it may edit. */
   repository: boolean;
+  /** The repository's setup command and checks, run on each candidate. */
+  setupCommand?: string;
+  checks?: { name: string; command: string }[];
   /** Start a workshop with this many members instead of waking a single agent. */
   members?: number;
   /** About how long the kind's runs play, for the trial's check time and its kill window. */
@@ -34,11 +37,14 @@ const DURATION_MS = 6_000;
 
 const turn = (steps: Scenario['turns'][number]['steps']): Scenario => ({ turns: [{ steps }] });
 
-/** One package for the lead; the trial names its members "Chaos member 1" (the lead) and up. */
+/** One package each, in the same file; the trial names its members "Chaos member 1" (the lead) and up. */
 const chaosPlan = (tag: string) => ({
   summary: `Plan ${tag}`,
-  packages: [{ key: 'main', title: 'The trial change', owner: 'Chaos member 1', area: 'everything', acceptance: ['It runs'] }],
-  integration: 'One package.',
+  packages: [
+    { key: 'main', title: 'The trial change', owner: 'Chaos member 1', area: 'shared.txt', acceptance: ['It runs'] },
+    { key: 'side', title: 'The other change', owner: 'Chaos member 2', area: 'shared.txt', acceptance: ['It runs'] },
+  ],
+  integration: 'Both packages write shared.txt; the second in resolves.',
   verification: 'The trial checks.',
 });
 
@@ -86,23 +92,30 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
     scenario: () => turn([{ sleep: 3_000 }, { say: 'Looked around; nothing to edit.' }, { sleep: 3_000 }]),
   },
   // After the platform runs: both members explore at once, the lead plans, the other member approves,
-  // and the lead builds the plan's one package, which the platform branches before and checkpoints and
-  // merges after; the platform then takes the candidate, both members verify it and sign it, each on it
-  // in their own worktree, and it waits on a person's approval. Each turn calls every report tool, and
-  // only its phase's is offered.
+  // and each builds a package at the same time, writing shared.txt as only their worktree would; the
+  // platform branches each before and checkpoints and merges it after. The second package in conflicts,
+  // so its owner resolves it in their worktree (the same write takes the conflict markers away) and the
+  // platform commits the resolution and merges it. The platform then takes the candidate and runs the
+  // repository's checks, both members verify and sign it, each in their own worktree, and it waits on a
+  // person's approval and then the merge. Each turn reads the task first, so what each member was shown
+  // is witnessed, then calls every report tool; only its phase's is offered.
   workshop: {
     repository: true,
     members: 2,
-    durationMs: 6 * DURATION_MS + 10_000,
+    setupCommand: 'git status --short',
+    checks: [{ name: 'head', command: 'git log -1 --format=%H' }],
+    durationMs: 8 * DURATION_MS + 12_000,
     scenario: (tag) =>
       turn([
+        { mcp: { tool: 'get_task' } },
         { say: 'Looking around the repository. ' },
         { sleep: 1_500 },
-        { mcp: { tool: 'submit_exploration', args: { summary: `Exploration ${tag}` } } },
+        { whenOffered: { tool: 'submit_result', steps: [{ writeFile: { path: 'shared.txt', content: 'written in {{cwdName}}\n' } }] } },
+        { mcp: { tool: 'submit_exploration', args: { summary: `Exploration ${tag} in {{cwdName}}` } } },
         { mcp: { tool: 'submit_plan', args: chaosPlan(tag) } },
         { mcp: { tool: 'submit_plan_review', args: { verdict: 'approve' } } },
-        { mcp: { tool: 'submit_result', args: { summary: `Built ${tag}` } } },
-        { mcp: { tool: 'submit_verification', args: { summary: `Verified ${tag}` } } },
+        { mcp: { tool: 'submit_result', args: { summary: `Built ${tag} in {{cwdName}}` } } },
+        { mcp: { tool: 'submit_verification', args: { summary: `Verified ${tag} in {{cwdName}}` } } },
         { mcp: { tool: 'submit_sign_off', args: { decision: 'sign' } } },
         { sleep: 3_000 },
         { say: 'Reported.' },

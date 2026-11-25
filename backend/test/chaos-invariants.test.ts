@@ -15,7 +15,7 @@ const ADMIN_URL = 'postgres://postgres:postgres@localhost:5434/postgres';
 const CHAOS_ADMIN_URL = 'postgres://postgres:postgres@localhost:5435/postgres';
 const chaosServerUp = await serverReachable(CHAOS_ADMIN_URL);
 
-const ALL: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-13', 'INV-16'];
+const ALL: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-11', 'INV-12', 'INV-13', 'INV-14', 'INV-15', 'INV-16', 'INV-17'];
 const LIMITS = { cycleMs: 1_000, maxAttempts: 3 };
 
 // The schema already refuses some breaches outright; these go so a test can build them.
@@ -276,6 +276,208 @@ describe('chaos invariant checker', () => {
       skip: ['INV-3'],
     });
     expect(violations).toEqual([]);
+  });
+
+  it('INV-11: names a phase left before its exit held', async () => {
+    const repositoryId = await insert('repositories', { user_id: userId, name: `repo${counter}`, root_path: `/tmp/repo-${++counter}`, fingerprint: `f${counter}` });
+    /** A workshop on a repository with two active members and a plan of one package, in `status`. */
+    const workshop = async (packageStatus: string) => {
+      const members = [await agent(), await agent()];
+      counter += 1;
+      const taskId = await insert('tasks', {
+        user_id: userId,
+        number: counter,
+        title: `Exits ${counter}`,
+        playbook: 'build',
+        repository_id: repositoryId,
+        snapshot: JSON.stringify({ baseCommit: 'b0', roster: members }),
+      });
+      for (const [i, agentId] of members.entries()) await insert('task_members', { task_id: taskId, agent_id: agentId, position: i });
+      const planId = await insert('plans', { task_id: taskId, cycle: 0, version: 1, round: 0, source: 'lead', content: '{}', hash: `p${counter}` });
+      await insert('work_packages', { task_id: taskId, plan_id: planId, key: 'main', title: 'main', area: 'all', status: packageStatus });
+      const candidate = await insert('candidates', {
+        task_id: taskId,
+        op_id: await platformOp(taskId, 'record_candidate', 'done'),
+        version: 1,
+        cycle: 0,
+        round: 0,
+        commit: 'c1',
+        tree_id: 't1',
+        checks_digest: 'd',
+        status: 'passed',
+      });
+      return { taskId, members, candidate };
+    };
+    const moved = (taskId: string, from: string | null, to: string) =>
+      insert('phase_transitions', { task_id: taskId, from_phase: from, to_phase: to, cycle: 0, round: 0 });
+
+    // Kept the rules all the way to done.
+    const good = await workshop('integrated');
+    for (const agentId of good.members) await insert('signoffs', { task_id: good.taskId, candidate_id: good.candidate, agent_id: agentId });
+    await insert('approvals', { task_id: good.taskId, user_id: userId, decision: 'approved', body: 'ok', candidate_id: good.candidate });
+    await db.query(`UPDATE candidates SET status = 'merged' WHERE id = $1`, [good.candidate]);
+    for (const [from, to] of [['build', 'check'], ['check', 'verify'], ['verify', 'sign_off'], ['sign_off', 'approval'], ['approval', 'merge'], ['merge', 'done']]) {
+      await moved(good.taskId, from!, to!);
+    }
+
+    const unbuilt = await workshop('branched');
+    await moved(unbuilt.taskId, 'build', 'check');
+    const failing = await workshop('integrated');
+    await insert('check_runs', {
+      task_id: failing.taskId,
+      candidate_id: failing.candidate,
+      op_id: await platformOp(failing.taskId, 'run_checks', 'done'),
+      name: 'test',
+      command: 'npm test',
+      reuse_key: `k${counter}`,
+      status: 'failed',
+      duration_ms: 1,
+    });
+    await moved(failing.taskId, 'check', 'verify');
+    const unsigned = await workshop('integrated');
+    await insert('signoffs', { task_id: unsigned.taskId, candidate_id: unsigned.candidate, agent_id: unsigned.members[0] });
+    await moved(unsigned.taskId, 'sign_off', 'approval');
+    const unapproved = await workshop('integrated');
+    await moved(unapproved.taskId, 'approval', 'merge');
+    const unmerged = await workshop('integrated');
+    await moved(unmerged.taskId, 'merge', 'done');
+
+    const violations = await check('INV-11');
+    expect(found(violations)).toEqual(
+      [`INV-11 ${unbuilt.taskId}`, `INV-11 ${failing.taskId}`, `INV-11 ${unsigned.taskId}`, `INV-11 ${unapproved.taskId}`, `INV-11 ${unmerged.taskId}`].sort()
+    );
+    const detail = (taskId: string) => violations.find((v) => v.subject === taskId)!.detail;
+    expect(detail(unbuilt.taskId)).toContain('neither in nor skipped');
+    expect(detail(failing.taskId)).toContain('no candidate whose checks all passed');
+    expect(detail(unsigned.taskId)).toContain('without every member signing');
+    expect(detail(unapproved.taskId)).toContain('without an approval');
+    expect(detail(unmerged.taskId)).toContain('without a merged candidate');
+  });
+
+  it('INV-12: names a dispatch reported with no report', async () => {
+    const taskId = await task();
+    const [lead, peer] = [await agent(), await agent()];
+    const dispatch = (agentId: string, status: string) =>
+      insert('dispatches', { task_id: taskId, phase: 'explore', purpose: 'explore', cycle: 0, round: 0, agent_id: agentId, timeout_ms: 1000, status });
+    const kept = await dispatch(lead, 'reported');
+    await insert('dispatch_reports', { dispatch_id: kept, epoch: 1, tool: 'submit_exploration', report: JSON.stringify({ summary: 'x' }) });
+    const empty = await dispatch(peer, 'reported');
+    const violations = await check('INV-12');
+    expect(violations).toEqual([{ invariant: 'INV-12', subject: taskId, detail: `dispatch ${empty} is reported with no report` }]);
+  });
+
+  it('INV-14: names a member of a blind phase who saw a peer report before the phase ended', async () => {
+    const taskId = await task();
+    const [a, b, c] = [await agent(), await agent(), await agent()];
+    const now = Date.now();
+    const exploreEnded = now + 60_000;
+    const signOffEnded = now + 120_000;
+    /** A reported dispatch of `phase` for `agentId`, and the run that did it. */
+    const reported = async (agentId: string, phase: string, tool: string, report: Record<string, unknown>) => {
+      const dispatchId = await insert('dispatches', {
+        task_id: taskId,
+        phase,
+        purpose: phase,
+        cycle: 0,
+        round: 0,
+        agent_id: agentId,
+        timeout_ms: 1000,
+        status: 'reported',
+      });
+      await insert('dispatch_reports', { dispatch_id: dispatchId, epoch: 1, tool, report: JSON.stringify(report) });
+      return run(taskId, agentId, { dispatch_id: dispatchId });
+    };
+    const shared = 'A question both members asked';
+    const exploreA = await reported(a, 'explore', 'submit_exploration', { summary: 'The api, as "member A" saw it', questions: [shared] });
+    const exploreB = await reported(b, 'explore', 'submit_exploration', { summary: 'The ui, as member B saw it', questions: [shared] });
+    const exploreC = await reported(c, 'explore', 'submit_exploration', { summary: 'The docs, as member C saw it', questions: [shared] });
+    const signA = await reported(a, 'sign_off', 'submit_sign_off', { decision: 'sign', note: 'Signed by member A' });
+    await reported(a, 'build', 'submit_result', { summary: 'Built the api package first' });
+    const buildB = await reported(b, 'build', 'submit_result', { summary: 'Built the ui package on top' });
+    await reported(b, 'sign_off', 'submit_sign_off', { decision: 'sign', note: 'Signed by member B' });
+    const plan = await run(taskId, a, {
+      dispatch_id: await insert('dispatches', { task_id: taskId, phase: 'plan', purpose: 'plan', cycle: 0, round: 0, agent_id: a, timeout_ms: 1000 }),
+    });
+    for (const [from, to, at] of [['explore', 'plan', exploreEnded], ['sign_off', 'approval', signOffEnded]] as const) {
+      await insert('phase_transitions', { task_id: taskId, from_phase: from, to_phase: to, cycle: 0, round: 0, created_at: new Date(at).toISOString() });
+    }
+    const saw = (runId: string, t: number, text: string) =>
+      fs.appendFileSync(path.join(witnessDir, `${runId}.jsonl`), `${JSON.stringify({ run: runId, epoch: 1, via: 'x', pid: 1, t, mark: 'saw', text })}\n`);
+    saw(exploreA, exploreEnded - 10_000, 'Explore the repository.');
+    // Mid-phase, A is shown B's summary; B gets A's inside a JSON tool result, quotes escaped.
+    saw(exploreA, exploreEnded - 5_000, 'Peers so far: The ui, as member B saw it');
+    saw(exploreB, exploreEnded - 5_000, JSON.stringify({ peers: ['The api, as "member A" saw it'] }));
+    // A string the member's own report carries tells nothing.
+    saw(exploreC, exploreEnded - 4_000, `Asked so far: ${shared}`);
+    // Once the phase is over, or outside a blind phase, seeing peers is the point.
+    saw(signA, signOffEnded + 5_000, 'Signed by member B');
+    saw(plan, exploreEnded + 5_000, 'The ui, as member B saw it; The api, as "member A" saw it');
+    // Build is not blind: a package that depends on another is told what its owner reported.
+    saw(buildB, now, 'Your dependency: Built the api package first');
+
+    const violations = await check('INV-14');
+    expect(violations.map((v) => v.detail).sort()).toEqual(
+      [
+        `run ${exploreA} of agent ${a} saw agent ${b}'s explore report before explore ended`,
+        `run ${exploreB} of agent ${b} saw agent ${a}'s explore report before explore ended`,
+      ].sort()
+    );
+    expect(violations.every((v) => v.subject === taskId && v.invariant === 'INV-14')).toBe(true);
+  });
+
+  it('INV-17: names a platform operation that succeeded twice, or is done without its run', async () => {
+    const taskId = await task();
+    const op = (status: string, attempts: number) => insert('platform_ops', { task_id: taskId, op_key: `op-${++counter}`, kind: 'integrate', status, attempts });
+    const retried = await op('done', 2);
+    await platformRun(taskId, retried, { status: 'failed', attempt: 1 });
+    await platformRun(taskId, retried, { status: 'succeeded', attempt: 2 });
+    const retrying = await op('wanted', 1);
+    await platformRun(taskId, retrying, { status: 'failed', attempt: 1 });
+    // Stale before its run finished: the run's result was not taken.
+    const stale = await op('cancelled', 0);
+    await platformRun(taskId, stale, { status: 'succeeded', attempt: 1 });
+    const twice = await op('done', 2);
+    await platformRun(taskId, twice, { status: 'succeeded', attempt: 1 });
+    await platformRun(taskId, twice, { status: 'succeeded', attempt: 2 });
+    const unrun = await op('done', 1);
+    await platformRun(taskId, unrun, { status: 'failed', attempt: 1 });
+    // Done by attempt 2, but the run that succeeded was attempt 1.
+    const mismatched = await op('done', 2);
+    await platformRun(taskId, mismatched, { status: 'succeeded', attempt: 1 });
+    await platformRun(taskId, mismatched, { status: 'failed', attempt: 2 });
+
+    const violations = await check('INV-17');
+    expect(violations.map((v) => v.detail).sort()).toEqual(
+      [
+        `integrate operation ${twice} succeeded in 2 runs`,
+        `integrate operation ${unrun} is done, but no run of attempt 1 succeeded`,
+        `integrate operation ${mismatched} is done, but no run of attempt 2 succeeded`,
+      ].sort()
+    );
+  });
+
+  it('INV-15: names a workshop that neither moves nor waits on a person', async () => {
+    const workshopIn = async (phase: string, extra: Record<string, unknown> = {}) => {
+      counter += 1;
+      return insert('tasks', { user_id: userId, number: counter, title: `Live ${counter}`, playbook: 'build', phase, ...extra });
+    };
+    const dispatched = await workshopIn('explore');
+    await insert('dispatches', { task_id: dispatched, phase: 'explore', purpose: 'explore', cycle: 0, round: 0, agent_id: await agent(), timeout_ms: 1000 });
+    const operating = await workshopIn('check');
+    await platformOp(operating, 'run_checks', 'wanted');
+    const asking = await workshopIn('approval');
+    await insert('human_requests', { task_id: asking, kind: 'approval', status: 'open' });
+    await workshopIn('build', { advance_pending: true });
+    await workshopIn('done');
+    await workshopIn('stopped');
+    const stuck = await workshopIn('verify');
+    // An answered request is no longer waiting on anyone.
+    await insert('human_requests', { task_id: stuck, kind: 'input', status: 'answered' });
+
+    const violations = await check('INV-15');
+    expect(violations).toEqual([
+      { invariant: 'INV-15', subject: stuck, detail: 'the workshop is in verify with nothing running, nothing to advance and no one asked' },
+    ]);
   });
 
   it('INV-13: names a merged candidate that lacks an approval, a signature or passing checks, or whose merge was not it', async () => {

@@ -58,7 +58,8 @@ interface WitnessLine {
   via: string | null;
   pid: number;
   t: number;
-  mark: 'start' | 'beat' | 'end';
+  mark: 'start' | 'beat' | 'end' | 'saw';
+  text?: string;
 }
 
 function readWitness(): WitnessLine[] {
@@ -69,7 +70,7 @@ function readWitness(): WitnessLine[] {
 }
 
 describe('fake agent on the control plane', () => {
-  it('commits tool calls through the run token and witnesses the prompt', { timeout: T }, async () => {
+  it('commits tool calls through the run token and witnesses the prompt and what the tools returned', { timeout: T }, async () => {
     setAcpLaunchForTests(
       'claude-code',
       fakeAgentCommand(
@@ -78,6 +79,8 @@ describe('fake agent on the control plane', () => {
             {
               steps: [
                 { mcp: { tool: 'comment_on_task', args: { body: 'Halfway there' } } },
+                { whenOffered: { tool: 'submit_result', steps: [{ mcp: { tool: 'comment_on_task', args: { body: 'Working in {{cwdName}}' } } }] } },
+                { whenOffered: { tool: 'submit_plan', steps: [{ mcp: { tool: 'comment_on_task', args: { body: 'Not offered' } } }] } },
                 { sleep: 300 },
                 { mcp: { tool: 'submit_result', args: { summary: 'Export added' } } },
                 { mcp: { tool: 'no_such_tool' } },
@@ -107,22 +110,34 @@ describe('fake agent on the control plane', () => {
       .orderBy(asc(controlPlaneRequests.seq));
     expect(requests.map((r) => [r.tool, r.epoch])).toEqual([
       ['comment_on_task', run!.ownerEpoch],
+      ['comment_on_task', run!.ownerEpoch],
       ['submit_result', run!.ownerEpoch],
     ]);
     const timeline = await db.select().from(turns).where(eq(turns.runId, run!.id));
-    expect(timeline.map((t) => t.content)).toEqual(expect.arrayContaining(['Halfway there', 'Export added']));
+    const said = timeline.map((t) => t.content);
+    expect(said).toEqual(expect.arrayContaining(['Halfway there', 'Export added']));
+    // Steps under a tool the run is offered play; under one it is not, they do not.
+    const working = said.find((c) => c.startsWith('Working in '));
+    expect(working).toBeDefined();
+    expect(working).not.toContain('{{');
+    expect(said).not.toContain('Not offered');
 
     const events = await db.select().from(runEvents).where(eq(runEvents.runId, run!.id)).orderBy(asc(runEvents.seq));
     const updates = events
       .filter((e) => e.kind === 'tool_update')
       .map((e) => (e.payload as { status?: string }).status);
-    expect(updates).toEqual(['completed', 'completed', 'failed']);
+    expect(updates).toEqual(['completed', 'completed', 'completed', 'failed']);
 
     const lines = readWitness().filter((line) => line.run === run!.id);
     expect(lines.length).toBeGreaterThanOrEqual(5);
     const via = new URL(process.env.MCP_PUBLIC_URL!).host;
     expect(lines.every((line) => line.epoch === run!.ownerEpoch && line.pid === lines[0]!.pid && line.via === via)).toBe(true);
     expect(lines[0]!.mark).toBe('start');
+    // What the agent was given: the prompt first, then each tool result in order.
+    const saw = lines.filter((line) => line.mark === 'saw').map((line) => line.text!);
+    expect(saw).toHaveLength(5);
+    expect(saw[0]).toContain('Add export');
+    expect(saw.at(-1)).toContain('no_such_tool');
     expect(lines.at(-1)!.mark).toBe('end');
     expect(lines.filter((line) => line.mark === 'beat').length).toBeGreaterThanOrEqual(3);
     const times = lines.map((line) => line.t);

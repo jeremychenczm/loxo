@@ -14,7 +14,10 @@ import { faultLabel, type TrialResult, type TrialSpec } from './trial';
  * apart from the crash cells.
  *
  * Workshop cells come last: one task holding several gates at once, its
- * platform runs first and then its members side by side.
+ * platform runs first and then its members side by side, then a crash in
+ * each step only a workshop takes: a package merged into the integration
+ * branch, a conflict resolution about to be committed, the checks under way,
+ * and the approved candidate merged into the base.
  */
 export type CellSpec = Omit<TrialSpec, 'seed'>;
 
@@ -49,6 +52,11 @@ const WORKSHOP_CELLS: Omit<CellSpec, 'kind'>[] = [
   { first: { point: 'run.before_settle', hit: FIRST_MEMBER_RUN }, second: { point: 'recovery.before_resolve' } },
   { first: 'graceful' },
   { first: { point: 'handoff.before_commit' }, shutdown: true },
+  { first: { point: 'integrate.after_merge' } },
+  { first: { point: 'resolve.before_commit' } },
+  { first: { point: 'checks.after_setup' } },
+  { first: { point: 'merge.after_merge' }, approve: true },
+  { first: 'random', approve: true },
 ];
 
 export function chaosMatrix(): CellSpec[] {

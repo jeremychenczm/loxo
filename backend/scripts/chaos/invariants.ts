@@ -19,8 +19,13 @@ export type InvariantId =
   | 'INV-8'
   | 'INV-9'
   | 'INV-10'
+  | 'INV-11'
+  | 'INV-12'
   | 'INV-13'
-  | 'INV-16';
+  | 'INV-14'
+  | 'INV-15'
+  | 'INV-16'
+  | 'INV-17';
 
 export interface Violation {
   invariant: InvariantId;
@@ -33,7 +38,7 @@ export interface InvariantInput {
   db: pg.Pool | pg.ClientBase;
   /** Run each accepted wake created or merged into (INV-8). */
   wakeRuns?: string[];
-  /** Fake-agent witness logs (INV-9). */
+  /** Fake-agent witness logs (INV-9, INV-14). */
   witnessDir?: string;
   /** Platform operation witness logs the backends wrote, in the same format (INV-9). */
   platformWitnessDir?: string;
@@ -635,6 +640,225 @@ const deliveredCandidates: Check = async ({ db }) => {
   return out;
 };
 
+/**
+ * INV-11: each phase was left only once its exit held. Build and Fix end in
+ * Check only with every package of their cycle in or skipped; Check goes on
+ * only with a candidate of its cycle whose checks all passed; Sign-off ends
+ * in Approval only with every member taking part signed on one candidate;
+ * Merge starts only with an approval pinned to a candidate; a workshop on a
+ * repository is done only with a candidate merged. Exits are read from the
+ * transition history, against rows that only grow.
+ */
+const phaseExits: Check = async ({ db }) => {
+  const out: Violation[] = [];
+  const moves = await rows<{ task_id: string; from_phase: string | null; to_phase: string; cycle: number; repo: boolean; playbook: string }>(
+    db,
+    `SELECT p.task_id, p.from_phase, p.to_phase, p.cycle, t.repository_id IS NOT NULL AS repo, t.playbook
+     FROM phase_transitions p JOIN tasks t ON t.id = p.task_id WHERE t.playbook <> 'legacy'`
+  );
+  for (const m of moves) {
+    const fail = (detail: string) => out.push({ invariant: 'INV-11', subject: m.task_id, detail });
+    if (m.repo && m.to_phase === 'check' && (m.from_phase === 'build' || m.from_phase === 'fix')) {
+      const [open] = await rows<{ n: number }>(
+        db,
+        `SELECT count(*)::int AS n FROM work_packages WHERE task_id = $1 AND cycle = $2 AND status NOT IN ('integrated', 'skipped')`,
+        [m.task_id, m.from_phase === 'build' ? 0 : m.cycle]
+      );
+      if (open!.n > 0) fail(`${m.from_phase} ended in check with ${open!.n} package(s) of cycle ${m.cycle} neither in nor skipped`);
+    }
+    if (m.repo && m.from_phase === 'check' && (m.to_phase === 'verify' || m.to_phase === 'approval')) {
+      const [passed] = await rows<{ n: number }>(
+        db,
+        `SELECT count(*)::int AS n FROM candidates c WHERE c.task_id = $1 AND c.cycle = $2
+           AND NOT EXISTS (SELECT 1 FROM check_runs k WHERE k.candidate_id = c.id AND k.status <> 'passed')`,
+        [m.task_id, m.cycle]
+      );
+      if (passed!.n === 0) fail(`check went on to ${m.to_phase} in cycle ${m.cycle} with no candidate whose checks all passed`);
+    }
+    if (m.from_phase === 'sign_off' && m.to_phase === 'approval') {
+      const [signed] = await rows<{ n: number }>(
+        db,
+        `SELECT count(*)::int AS n FROM candidates c WHERE c.task_id = $1 AND NOT EXISTS (
+           SELECT 1 FROM task_members tm WHERE tm.task_id = $1 AND tm.state = 'active'
+             AND NOT EXISTS (SELECT 1 FROM signoffs s WHERE s.candidate_id = c.id AND s.agent_id = tm.agent_id))`,
+        [m.task_id]
+      );
+      if (signed!.n === 0) fail('sign-off ended in approval without every member signing one candidate');
+    }
+    if (m.to_phase === 'merge') {
+      const [approved] = await rows<{ n: number }>(
+        db,
+        `SELECT count(*)::int AS n FROM approvals a JOIN candidates c ON c.id = a.candidate_id WHERE c.task_id = $1 AND a.decision = 'approved'`,
+        [m.task_id]
+      );
+      if (approved!.n === 0) fail('merge began without an approval pinned to a candidate');
+    }
+    if (m.repo && m.to_phase === 'done') {
+      const [merged] = await rows<{ n: number }>(
+        db,
+        `SELECT count(*)::int AS n FROM candidates WHERE task_id = $1 AND status = 'merged'`,
+        [m.task_id]
+      );
+      if (merged!.n === 0) fail('done without a merged candidate');
+    }
+  }
+  return out;
+};
+
+/** INV-12: a dispatch counts as reported only with its report on record. */
+const reportedDispatches: Check = async ({ db }) => {
+  const missing = await rows<{ id: string; task_id: string }>(
+    db,
+    `SELECT d.id, d.task_id FROM dispatches d
+     WHERE d.status = 'reported' AND NOT EXISTS (SELECT 1 FROM dispatch_reports r WHERE r.dispatch_id = d.id)`
+  );
+  return missing.map((d) => ({ invariant: 'INV-12' as const, subject: d.task_id, detail: `dispatch ${d.id} is reported with no report` }));
+};
+
+/**
+ * INV-15: every workshop under way is moving or waiting on a person: it has
+ * a dispatch or a platform operation unfinished, an open request, or an
+ * advance pending. A workshop with none of these would wait forever.
+ */
+const workshopsMoving: Check = async ({ db }) => {
+  const stuck = await rows<{ id: string; phase: string }>(
+    db,
+    `SELECT t.id, t.phase FROM tasks t
+     WHERE t.playbook <> 'legacy' AND t.phase IS NOT NULL AND t.phase NOT IN ('done', 'stopped')
+       AND NOT t.advance_pending
+       AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.task_id = t.id AND d.status IN ('pending', 'running'))
+       AND NOT EXISTS (SELECT 1 FROM platform_ops o WHERE o.task_id = t.id AND o.status IN ('wanted', 'running'))
+       AND NOT EXISTS (SELECT 1 FROM human_requests h WHERE h.task_id = t.id AND h.status = 'open')`
+  );
+  return stuck.map((t) => ({
+    invariant: 'INV-15' as const,
+    subject: t.id,
+    detail: `the workshop is in ${t.phase} with nothing running, nothing to advance and no one asked`,
+  }));
+};
+
+/** Phases whose members work blind: none may see another's report before the phase ends. */
+const BLIND_PHASES = ['explore', 'plan_review', 'verify', 'sign_off'];
+/** How far an agent's clock and the database's may disagree (INV-14). */
+const CLOCK_SLACK_MS = 1_000;
+/** Shorter report strings (verdicts, decisions) are too common to tell whose report they came from. */
+const TELLING_LENGTH = 12;
+
+interface Sighting {
+  run: string;
+  t: number;
+  text: string;
+}
+
+/** What each witnessed run was given: its prompt and every tool result, with when. */
+export function readSightings(dir: string): Sighting[] {
+  const out: Sighting[] = [];
+  for (const file of fs.readdirSync(dir)) {
+    for (const line of fs.readFileSync(path.join(dir, file), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const w = JSON.parse(line) as { run: string | null; t: number; mark: string; text?: string };
+      if (w.mark === 'saw' && w.run && typeof w.text === 'string') out.push({ run: w.run, t: w.t, text: w.text });
+    }
+  }
+  return out;
+}
+
+function tellingStrings(value: unknown, out = new Set<string>()): Set<string> {
+  if (typeof value === 'string') {
+    if (value.length >= TELLING_LENGTH) out.add(value);
+  } else if (Array.isArray(value)) {
+    for (const v of value) tellingStrings(v, out);
+  } else if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) tellingStrings(v, out);
+  }
+  return out;
+}
+
+/**
+ * INV-14: members of a blind phase do not see each other's work before the
+ * phase ends. Nothing a member's run was given while its phase was open, its
+ * prompt or a tool result, holds a telling string from another member's
+ * report of the same phase, cycle and round. Read from the fake agents'
+ * witness logs; strings the member's own report shares are not telling.
+ */
+const blindPhases: Check = async ({ db, witnessDir }) => {
+  if (!witnessDir || !fs.existsSync(witnessDir)) return [];
+  const sightings = readSightings(witnessDir);
+  if (sightings.length === 0) return [];
+  const blind = await rows<{
+    run_id: string;
+    id: string;
+    task_id: string;
+    phase: string;
+    cycle: number;
+    round: number;
+    agent_id: string;
+    ended_ms: string | null;
+  }>(
+    db,
+    `SELECT r.id AS run_id, d.id, d.task_id, d.phase, d.cycle, d.round, d.agent_id,
+       (SELECT extract(epoch FROM min(p.created_at)) * 1000 FROM phase_transitions p
+         WHERE p.task_id = d.task_id AND p.from_phase = d.phase AND p.created_at >= d.created_at) AS ended_ms
+     FROM runs r JOIN dispatches d ON d.id = r.dispatch_id
+     WHERE r.id = ANY($1::uuid[]) AND d.phase = ANY($2::text[])`,
+    [[...new Set(sightings.map((s) => s.run))], BLIND_PHASES]
+  );
+  if (blind.length === 0) return [];
+  const reports = await rows<{ id: string; task_id: string; phase: string; cycle: number; round: number; agent_id: string; report: unknown }>(
+    db,
+    `SELECT d.id, d.task_id, d.phase, d.cycle, d.round, d.agent_id, x.report
+     FROM dispatches d JOIN dispatch_reports x ON x.dispatch_id = d.id
+     WHERE d.task_id = ANY($1::uuid[]) AND d.phase = ANY($2::text[])`,
+    [[...new Set(blind.map((d) => d.task_id))], BLIND_PHASES]
+  );
+  const byRun = new Map(blind.map((d) => [d.run_id, d]));
+  const out: Violation[] = [];
+  const named = new Set<string>();
+  for (const s of sightings) {
+    const d = byRun.get(s.run);
+    if (!d) continue;
+    if (d.ended_ms !== null && s.t >= Number(d.ended_ms) - CLOCK_SLACK_MS) continue;
+    const own = tellingStrings(reports.find((r) => r.id === d.id)?.report);
+    for (const r of reports) {
+      if (r.task_id !== d.task_id || r.phase !== d.phase || r.cycle !== d.cycle || r.round !== d.round) continue;
+      if (r.agent_id === d.agent_id || named.has(`${s.run}/${r.id}`)) continue;
+      const leaked = [...tellingStrings(r.report)].some(
+        (str) => !own.has(str) && (s.text.includes(str) || s.text.includes(JSON.stringify(str).slice(1, -1)))
+      );
+      if (!leaked) continue;
+      named.add(`${s.run}/${r.id}`);
+      out.push({
+        invariant: 'INV-14',
+        subject: d.task_id,
+        detail: `run ${s.run} of agent ${d.agent_id} saw agent ${r.agent_id}'s ${d.phase} report before ${d.phase} ended`,
+      });
+    }
+  }
+  return out;
+};
+
+/**
+ * INV-17: a platform operation lands one result. At most one of its runs
+ * succeeded, and an operation is done only through that run.
+ */
+const singleResults: Check = async ({ db }) => {
+  const ops = await rows<{ id: string; task_id: string; kind: string; status: string; attempts: number; succeeded: number[] | null }>(
+    db,
+    `SELECT o.id, o.task_id, o.kind, o.status, o.attempts,
+       array_agg(r.attempt ORDER BY r.attempt) FILTER (WHERE r.status = 'succeeded') AS succeeded
+     FROM platform_ops o LEFT JOIN runs r ON r.op_id = o.id
+     GROUP BY o.id`
+  );
+  const out: Violation[] = [];
+  for (const op of ops) {
+    const succeeded = op.succeeded ?? [];
+    const fail = (detail: string) => out.push({ invariant: 'INV-17', subject: op.task_id, detail: `${op.kind} operation ${op.id} ${detail}` });
+    if (succeeded.length > 1) fail(`succeeded in ${succeeded.length} runs`);
+    else if (op.status === 'done' && succeeded[0] !== op.attempts) fail(`is done, but no run of attempt ${op.attempts} succeeded`);
+  }
+  return out;
+};
+
 const CHECKS: [InvariantId, Check][] = [
   ['INV-1', expiredLeases],
   ['INV-2', doubleClaims],
@@ -646,8 +870,13 @@ const CHECKS: [InvariantId, Check][] = [
   ['INV-8', unsettledWakes],
   ['INV-9', doubleExecutions],
   ['INV-10', lostHandoffs],
+  ['INV-11', phaseExits],
+  ['INV-12', reportedDispatches],
   ['INV-13', deliveredCandidates],
+  ['INV-14', blindPhases],
+  ['INV-15', workshopsMoving],
   ['INV-16', integrationHistory],
+  ['INV-17', singleResults],
 ];
 
 /** Runs every invariant not skipped; throws when the setup cannot support one. */

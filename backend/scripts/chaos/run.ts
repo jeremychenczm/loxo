@@ -25,6 +25,7 @@ import { runTwoInstances, type TwoInstanceFault, type TwoInstanceResult } from '
  *   npm run chaos -w backend -- --kind read --first random --no-launcher
  *   npm run chaos -w backend -- --kind edit-dirty --first graceful
  *   npm run chaos -w backend -- --kind comment --first handoff.before_commit --shutdown
+ *   npm run chaos -w backend -- --kind workshop --first merge.after_merge --approve
  * One two-instance race, printed (--workshop races workshops, several runs per task):
  *   npm run chaos:two -w backend -- --fault stall --seed 2
  *   npm run chaos:two -w backend -- --fault kill --workshop
@@ -98,6 +99,7 @@ async function runOne(values: Values): Promise<number> {
     ...(values.shutdown ? { shutdown: true } : {}),
     ...(second ? { second: namedFault(second) } : {}),
     ...(answer ? { answer } : {}),
+    ...(values.approve ? { approve: true } : {}),
     ...(values['no-launcher'] ? { launcher: false } : {}),
     seed: Number(str(values, 'seed') ?? Date.now() % 1_000_000),
   };
@@ -251,6 +253,7 @@ async function main(): Promise<void> {
       seed: { type: 'string' },
       'no-launcher': { type: 'boolean' },
       shutdown: { type: 'boolean' },
+      approve: { type: 'boolean' },
       failures: { type: 'string' },
       trials: { type: 'string' },
       controls: { type: 'string' },

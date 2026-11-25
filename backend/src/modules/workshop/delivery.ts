@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { db, type Tx } from '../../db/client';
 import { candidates, tasks, type PlatformOp } from '../../db/schema';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
+import { crashPoint } from '../ownership/crash-points';
 import { findRepository, getWorkspace, mergeIntoBase } from '../code-workspaces/workspace.service';
 import { PLATFORM_IDENTITY } from './platform-identity';
 import type { IntegrationObservation, WorktreeObservation } from './platform-op-kinds';
@@ -87,6 +88,8 @@ export const mergeCandidate: PlatformOpHandler = async (op) => {
   const outcome = await mergeIntoBase(integration, baseRef, `Merge task #${task.number}: ${snapshotOf(task)?.title ?? task.title}`);
   if (outcome.result === 'conflicted') throw new Error(`Merging into ${baseRef} conflicted; the base checkout was restored`);
   if (outcome.result === 'abort_failed') throw new Error(outcome.error);
+  // Merged into the base but not yet recorded: a redo finds the candidate in the base.
+  crashPoint('merge.after_merge');
   await localGitDriver
     .removeWorkspace({ repositoryRoot: root, worktreePath: integration.worktreePath })
     .catch((err) => console.error(`Removing the integration worktree of task ${task.id} after its merge failed:`, err));

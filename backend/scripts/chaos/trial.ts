@@ -51,6 +51,8 @@ export interface TrialSpec {
   second?: NamedFault;
   /** Answer the interrupted run's retry request with this once it opens (and again after a crash). */
   answer?: 'continue' | 'discard' | 'stop';
+  /** Approve each candidate a person is asked to approve, so the workshop goes on to merge. */
+  approve?: boolean;
   /** False starts agents without the launcher: the control that shows what an orphan does. */
   launcher?: boolean;
   seed: number;
@@ -101,7 +103,7 @@ export function faultLabel(spec: TrialSpec): string {
       : `${spec.shutdown ? 'graceful>' : ''}${faultValue(spec.first)}`;
   const second = spec.second ? `+${faultValue(spec.second)}` : '';
   const answer = spec.answer ? `/${spec.answer}` : '';
-  return `${first}${second}${answer}`;
+  return `${first}${second}${answer}${spec.approve ? '/approve' : ''}`;
 }
 
 class Unreached extends Error {}
@@ -143,6 +145,8 @@ async function setUp(api: Api, kind: RunKindSpec, paths: TrialPaths, id: string,
     initRepository(paths.repo);
     const { repository } = await api.call<{ repository: { id: string } }>('POST', '/api/repositories', {
       rootPath: paths.repo,
+      ...(kind.setupCommand ? { setupCommand: kind.setupCommand } : {}),
+      ...(kind.checks ? { checks: kind.checks } : {}),
     });
     repositoryId = repository.id;
   }
@@ -203,6 +207,30 @@ async function openRetryRequest(db: pg.Pool): Promise<string | null> {
   return rows[0]?.id ?? null;
 }
 
+/**
+ * Approves every candidate a person is asked to approve, through whichever
+ * instance `api` points at, until the returned function stops it. A request
+ * an instance died answering is answered again through the next.
+ */
+function approveWhenAsked(api: Api, db: pg.Pool): () => Promise<void> {
+  let stopped = false;
+  const loop = (async () => {
+    while (!stopped) {
+      const { rows } = await db
+        .query<{ id: string }>("SELECT id FROM human_requests WHERE kind = 'approval' AND status = 'open'")
+        .catch(() => ({ rows: [] as { id: string }[] }));
+      for (const row of rows) {
+        await api.call('POST', `/api/human-requests/${row.id}/answer`, { choice: 'approve' }).catch(() => {});
+      }
+      await sleep(POLL_MS);
+    }
+  })();
+  return async () => {
+    stopped = true;
+    await loop;
+  };
+}
+
 /** Waits for the retry request and answers it; an instance dying mid-answer is the point of some trials. */
 async function answerRetry(api: Api, db: pg.Pool, choice: string, instance: Instance): Promise<number | null> {
   const deadline = Date.now() + LEASE_TTL_MS + 2 * CYCLE_MS + 30_000;
@@ -257,6 +285,13 @@ async function keepEvidence(db: pg.Pool, paths: TrialPaths, target: string): Pro
     'dispatch_reports',
     'platform_ops',
     'phase_transitions',
+    'work_packages',
+    'integrations',
+    'candidates',
+    'check_runs',
+    'findings',
+    'signoffs',
+    'approvals',
   ]) {
     tables[table] = (
       await db.query(`SELECT *, pg_xact_commit_timestamp(xmin) AS committed_at FROM ${table}`).catch(() => ({ rows: [] }))
@@ -331,6 +366,7 @@ export async function runTrial(spec: TrialSpec, options: TrialOptions = {}): Pro
   };
   const exitBudget = kind.durationMs * 2 + LEASE_TTL_MS + 2 * CYCLE_MS + 30_000;
   const graceful = spec.first === 'graceful' || spec.shutdown === true;
+  let stopApproving: (() => Promise<void>) | null = null;
 
   try {
     const setup: Setup = { taskId: null, wakeAccepted: false };
@@ -340,6 +376,7 @@ export async function runTrial(spec: TrialSpec, options: TrialOptions = {}): Pro
       // A crash point may fire inside a setup request; anything else is a driver failure.
       if (!(await exitWithin(first, 2_000))) throw err;
     });
+    if (spec.approve) stopApproving = approveWhenAsked(api, db);
 
     const deaths: { via: string; at: number }[] = [];
     const handoffs: { runId: string; epoch: number }[][] = [];
@@ -460,6 +497,7 @@ export async function runTrial(spec: TrialSpec, options: TrialOptions = {}): Pro
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);
   } finally {
+    await stopApproving?.();
     for (const instance of instances) instance.kill();
     await Promise.all(instances.map((instance) => instance.exit));
     const pids = await trialProcesses(db, paths.witness).catch(() => []);

@@ -41,7 +41,11 @@ export type Step =
   /** A raw stdout line that is not JSON-RPC. */
   | { garbage: string }
   | { stderr: string }
-  /** Writes inside the session cwd; paths outside it are refused. */
+  /**
+   * Writes inside the session cwd; paths outside it are refused. In
+   * `content`, {{cwdName}} becomes the last segment of the session cwd, so
+   * agents in different worktrees write different files.
+   */
   | { writeFile: { path: string; content: string } }
   /**
    * Starts a long-lived descendant through a short-lived shell, the way a
@@ -52,9 +56,12 @@ export type Step =
   /**
    * Calls a tool on the session's first HTTP MCP server with the headers the
    * client gave, as a tool call the agent made. A refusal or an unreachable
-   * server is reported on the tool call, never thrown.
+   * server is reported on the tool call, never thrown. {{cwdName}} in a
+   * string argument is replaced as in `writeFile`.
    */
   | { mcp: { tool: string; args?: Record<string, unknown> } }
+  /** Plays `steps` only when the session's MCP server lists `tool`, as an agent does the work its tools are for. */
+  | { whenOffered: { tool: string; steps: Step[] } }
   /** Switches the session's permission mode itself and tells the client, as an agent leaving plan mode does. */
   | { mode: 'default' | 'auto' }
   | { repeat: { times: number; steps: Step[] } };
@@ -157,6 +164,7 @@ const stepSchema: z.ZodType<Step> = z.lazy(() =>
     z
       .object({ mcp: z.object({ tool: z.string().min(1), args: z.record(z.unknown()).optional() }).strict() })
       .strict(),
+    z.object({ whenOffered: z.object({ tool: z.string().min(1), steps: z.array(stepSchema) }).strict() }).strict(),
     z.object({ mode: z.enum(['default', 'auto']) }).strict(),
     z
       .object({
