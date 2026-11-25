@@ -11,6 +11,7 @@ import {
   summarizeGraceful,
   summarizeTwoInstances,
 } from './matrix';
+import { WORKSHOP_KIND } from './scenarios';
 import type { TrialResult } from './trial';
 import type { TwoInstanceResult } from './two-instances';
 
@@ -75,11 +76,18 @@ export function buildSummary(dir: string) {
 
   const labels = new Set(trials.map((t) => t.cell));
   const cells = chaosMatrix().filter((cell) => !isGraceful(cell) && labels.has(cellLabel(cell)));
-  const perCell = new Map<string, number>();
-  for (const t of trials) perCell.set(t.cell, (perCell.get(t.cell) ?? 0) + 1);
-  const points = new Set(
-    cells.flatMap((c) => [c.first, c.second]).flatMap((f) => (f && typeof f === 'object' ? [f.point] : []))
-  );
+  // Workshop cells are reported on their own; the crash matrix is the run kinds'.
+  const runCells = cells.filter((c) => c.kind !== WORKSHOP_KIND);
+  const workshopCells = cells.filter((c) => c.kind === WORKSHOP_KIND);
+  const runTrials = trials.filter((t) => t.kind !== WORKSHOP_KIND);
+  const workshopTrials = trials.filter((t) => t.kind === WORKSHOP_KIND);
+  const trialsPerCell = (list: typeof trials) => {
+    const perCell = new Map<string, number>();
+    for (const t of list) perCell.set(t.cell, (perCell.get(t.cell) ?? 0) + 1);
+    return perCell.size ? Math.min(...perCell.values()) : 0;
+  };
+  const crashPoints = (list: typeof cells) =>
+    new Set(list.flatMap((c) => [c.first, c.second]).flatMap((f) => (f && typeof f === 'object' ? [f.point] : []))).size;
   const commits = [...new Set(invocations.map((i) => i.commit))];
   return {
     commits,
@@ -94,10 +102,14 @@ export function buildSummary(dir: string) {
       maxAttempts: MAX_ATTEMPTS,
       reconcilerCycleMaxMs: CYCLE_MS,
     },
-    trialsPerCell: perCell.size ? Math.min(...perCell.values()) : 0,
-    crashPoints: points.size,
-    runKinds: new Set(cells.map((c) => c.kind)).size,
-    ...summarize(trials),
+    trialsPerCell: trialsPerCell(runTrials),
+    crashPoints: crashPoints(runCells),
+    runKinds: new Set(runCells.map((c) => c.kind)).size,
+    ...summarize(runTrials),
+    workshop:
+      workshopTrials.length > 0
+        ? { trialsPerCell: trialsPerCell(workshopTrials), crashPoints: crashPoints(workshopCells), ...summarize(workshopTrials) }
+        : null,
     graceful: gracefulTrials.length > 0 ? summarizeGraceful(gracefulTrials) : null,
     controls: summarizeControls(controls),
     twoInstances: summarizeTwoInstances(races),

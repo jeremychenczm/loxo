@@ -185,6 +185,7 @@ export function summarizeGraceful(results: (TrialResult & { cell: string })[]) {
   const clean = results.filter((r) => r.fault === 'graceful');
   const { totals, violationsByInvariant, cells } = summarize(results);
   return {
+    kinds: [...new Set(results.map((r) => r.kind))],
     totals,
     violationsByInvariant,
     cleanTrials: clean.length,
