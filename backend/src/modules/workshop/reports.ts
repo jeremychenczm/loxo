@@ -70,9 +70,76 @@ export interface PlanReviewReport {
   comments: string;
 }
 
-/** Who may own a package: the members still taking part. */
+/** Most findings one verification may raise. */
+export const MAX_FINDINGS = 20;
+
+const findingShape = z
+  .object({
+    /** The package it is about, by key; omitted for the result as a whole. */
+    package: z.string().trim().min(1).max(40).optional(),
+    severity: z.enum(['blocker', 'major', 'minor']),
+    title: z.string().trim().min(1).max(200),
+    body: z.string().trim().min(1).max(10_000),
+  })
+  .strict();
+
+/** submit_verification's arguments. */
+export const verificationShape = {
+  summary: z.string().trim().min(1).max(20_000),
+  findings: z.array(findingShape).max(MAX_FINDINGS).optional(),
+};
+
+export interface ReportedFinding {
+  package: string | null;
+  severity: 'blocker' | 'major' | 'minor';
+  title: string;
+  body: string;
+}
+
+export interface VerificationReport {
+  summary: string;
+  findings: ReportedFinding[];
+}
+
+/** submit_triage's arguments. */
+export const triageShape = {
+  decisions: z
+    .array(
+      z
+        .object({
+          finding: z.string().uuid(),
+          decision: z.enum(['accept', 'reject']),
+          reason: z.string().trim().max(5_000).optional(),
+          /** The package an accepted finding is fixed in, when the reviewer named none or the wrong one. */
+          package: z.string().trim().min(1).max(40).optional(),
+        })
+        .strict()
+    )
+    .max(100),
+  summary: z.string().trim().max(10_000).optional(),
+};
+
+export interface TriageDecision {
+  finding: string;
+  decision: 'accept' | 'reject';
+  reason: string;
+  package: string | null;
+}
+
+export interface TriageReport {
+  summary: string;
+  decisions: TriageDecision[];
+}
+
+/**
+ * What a report is checked against: the members still taking part (plan
+ * owners), the plan's package keys (findings), and the findings waiting on
+ * triage.
+ */
 export interface ReportContext {
   members: { agentId: string; name: string }[];
+  packageKeys?: string[];
+  openFindings?: string[];
 }
 
 const REPORT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
@@ -89,6 +156,24 @@ const REPORT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
       path: ['comments'],
     })
     .transform((r): PlanReviewReport => ({ verdict: r.verdict, comments: r.comments ?? '' })),
+  submit_verification: z
+    .object(verificationShape)
+    .strict()
+    .transform(
+      (r): VerificationReport => ({
+        summary: r.summary,
+        findings: (r.findings ?? []).map((f) => ({ package: f.package ?? null, severity: f.severity, title: f.title, body: f.body })),
+      })
+    ),
+  submit_triage: z
+    .object(triageShape)
+    .strict()
+    .transform(
+      (r): TriageReport => ({
+        summary: r.summary ?? '',
+        decisions: r.decisions.map((d) => ({ finding: d.finding, decision: d.decision, reason: d.reason ?? '', package: d.package ?? null })),
+      })
+    ),
 };
 
 /**
@@ -109,8 +194,44 @@ export function parseReport(
     const detail = parsed.error.issues.map((i) => `${i.path.join('.') || 'report'}: ${i.message}`).join('; ');
     throw badRequest('invalid_report', detail);
   }
+  if (tool === 'submit_verification') return checkVerification(parsed.data as VerificationReport, context) as unknown as Record<string, unknown>;
+  if (tool === 'submit_triage') return checkTriage(parsed.data as TriageReport, context) as unknown as Record<string, unknown>;
   if (tool !== 'submit_plan') return parsed.data as Record<string, unknown>;
   return checkPlan(parsed.data as z.infer<z.ZodObject<typeof planShape>>, context) as unknown as Record<string, unknown>;
+}
+
+function unknownPackage(key: string | null, context: ReportContext): string | null {
+  if (key === null || !context.packageKeys || context.packageKeys.includes(key)) return null;
+  return `package "${key}" is not in the plan; use one of ${context.packageKeys.join(', ')}, or leave it out for the result as a whole`;
+}
+
+function checkVerification(report: VerificationReport, context: ReportContext): VerificationReport {
+  const problems = report.findings.map((f, i) => {
+    const problem = unknownPackage(f.package, context);
+    return problem ? `finding ${i + 1}: ${problem}` : null;
+  });
+  const found = problems.filter((p): p is string => p !== null);
+  if (found.length > 0) throw badRequest('invalid_report', found.join('; '));
+  return report;
+}
+
+/** Every finding waiting on triage is decided once; a rejection says why. */
+function checkTriage(report: TriageReport, context: ReportContext): TriageReport {
+  const open = context.openFindings ?? [];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const d of report.decisions) {
+    if (seen.has(d.finding)) problems.push(`finding ${d.finding} is decided twice`);
+    seen.add(d.finding);
+    if (!open.includes(d.finding)) problems.push(`finding ${d.finding} is not waiting on triage`);
+    if (d.decision === 'reject' && !d.reason) problems.push(`rejecting finding ${d.finding} needs a reason`);
+    const problem = d.decision === 'accept' ? unknownPackage(d.package, context) : null;
+    if (problem) problems.push(`finding ${d.finding}: ${problem}`);
+  }
+  const missing = open.filter((id) => !seen.has(id));
+  if (missing.length > 0) problems.push(`decide every open finding; missing ${missing.join(', ')}`);
+  if (problems.length > 0) throw badRequest('invalid_report', problems.join('; '));
+  return report;
 }
 
 function checkPlan(plan: z.infer<z.ZodObject<typeof planShape>>, context: ReportContext): PlanReport {

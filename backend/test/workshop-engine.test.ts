@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assignReviews,
   decide,
   elapsedMs,
   memberFailedKey,
@@ -11,6 +12,7 @@ import {
   type CandidateView,
   type DispatchView,
   type EngineSettings,
+  type FindingView,
   type PackageView,
   type QuarantineView,
   type WorkshopState,
@@ -50,6 +52,7 @@ function workshop(overrides: Partial<WorkshopState> = {}): WorkshopState {
     opFailedAtMs: {},
     quarantines: [],
     candidate: null,
+    findings: [],
     baseCommit: null,
     integrationHead: null,
     nowMs: 1_000_000,
@@ -131,7 +134,39 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
       case 'retry_op':
       case 'recover_worktree':
       case 'check_op':
+      case 'checkout_candidate':
         s.packageOps[a.opKey] = 'wanted';
+        break;
+      case 'record_findings':
+        for (const id of a.dispatchIds) {
+          const d = s.dispatches.find((x) => x.id === id)!;
+          const reported = (d.report?.findings as unknown[]) ?? [];
+          reported.forEach((_, i) =>
+            s.findings.push({
+              id: `${id}-f${i}`,
+              cycle: d.cycle,
+              source: d.purpose === 'sign_off' ? 'sign_off' : 'review',
+              status: 'open',
+              authorAgentId: d.agentId,
+              dispatchId: id,
+            })
+          );
+        }
+        break;
+      case 'apply_triage': {
+        const d = s.dispatches.find((x) => x.id === a.dispatchId)!;
+        for (const decision of (d.report?.decisions as { finding: string; decision: string }[]) ?? []) {
+          s.findings = s.findings.map((f) =>
+            f.id === decision.finding && f.status === 'open' ? { ...f, status: decision.decision === 'accept' ? 'accepted' : 'rejected' } : f
+          );
+        }
+        break;
+      }
+      case 'plan_fixes':
+        s.packages.push({ ...pkg(`fix${a.cycle}`, s.leadAgentId), cycle: a.cycle });
+        break;
+      case 'close_fixes':
+        s.findings = s.findings.map((f) => (f.status === 'accepted' ? { ...f, status: 'fixed' } : f));
         break;
       case 'reassign_package':
         s.packages = s.packages.map((p) =>
@@ -207,7 +242,7 @@ function answer(s: WorkshopState, dedupeKey: string, choice: string): WorkshopSt
 const BASE = 'b'.repeat(40);
 
 function pkg(key: string, ownerAgentId: string | null, dependsOn: string[] = [], status: WorkPackageStatus = 'pending'): PackageView {
-  return { key, ownerAgentId, dependsOn, status, attempt: 0, resolves: 0 };
+  return { key, cycle: 0, ownerAgentId, dependsOn, status, attempt: 0, resolves: 0 };
 }
 
 /** Build on a repository, with the plan pinned and the integration branch still at base. */
@@ -1209,7 +1244,7 @@ describe('workshop engine: check', () => {
     expect(r.actions).toEqual([{ type: 'check_op', kind: 'run_checks', opKey: 'run_checks:c1', candidateId: 'c1' }]);
     expect(decide(r.next, settings)).toEqual([]);
     expect(decide({ ...r.next, candidate: candidate('passed') }, settings)).toEqual([
-      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 0, cause: { settled: 'check', candidate: 1 } },
+      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 1, cause: { settled: 'check', candidate: 1 } },
     ]);
   });
 
@@ -1233,8 +1268,164 @@ describe('workshop engine: check', () => {
 
   it('goes straight on without a repository, and to Approval in a solo workshop', () => {
     expect(decide(workshop({ phase: 'check' }), settings)).toEqual([
-      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 0, cause: { settled: 'check', checks: 'none' } },
+      { type: 'transition', from: 'check', to: 'verify', cycle: 0, round: 1, cause: { settled: 'check', checks: 'none' } },
     ]);
     expect(decide(checking({ playbook: 'solo', candidate: candidate('passed') }), settings)).toMatchObject([{ to: 'approval' }]);
   });
 });
+
+describe('workshop engine: verify, triage and fix', () => {
+  const candidate: CandidateView = { id: 'c1', version: 1, cycle: 0, round: 0, status: 'passed' };
+  const reviewing = (overrides: Partial<WorkshopState> = {}) =>
+    building([pkg('api', LEAD, [], 'integrated'), pkg('ui', PEER, [], 'integrated')], {
+      phase: 'verify',
+      round: 1,
+      candidate,
+      integrationHead: 'i1',
+      ...overrides,
+    });
+  const verifyOf = (agentId: string, round = 1) =>
+    expect.objectContaining({ type: 'dispatch', phase: 'verify', purpose: 'verify', agentId, round, readOnly: true, packageKey: '' });
+  const checkoutOf = (agentId: string) => ({ type: 'checkout_candidate', agentId, candidateId: 'c1', opKey: `checkout_candidate:c1:${agentId}` });
+  const ready = (s: WorkshopState, ...agents: string[]) => {
+    const next = structuredClone(s);
+    for (const a of agents) next.packageOps[`checkout_candidate:c1:${a}`] = 'done';
+    return next;
+  };
+  const finding = (id: string, overrides: Partial<FindingView> = {}): FindingView => ({
+    id,
+    cycle: 0,
+    source: 'review',
+    status: 'open',
+    authorAgentId: PEER,
+    dispatchId: null,
+    ...overrides,
+  });
+
+  it("assigns each plan package to the next member after its owner, never the owner, passing over members who left", () => {
+    const members = [LEAD, PEER, THIRD].map((agentId) => ({ agentId, skipped: false }));
+    const packages = [pkg('api', LEAD), pkg('ui', PEER), pkg('docs', THIRD), pkg('gone', null), { ...pkg('api-fix1', LEAD), cycle: 1 }];
+    expect(Object.fromEntries(assignReviews(members, packages))).toEqual({ [LEAD]: ['docs', 'gone'], [PEER]: ['api'], [THIRD]: ['ui'] });
+    const peerLeft = members.map((m) => ({ ...m, skipped: m.agentId === PEER }));
+    expect(Object.fromEntries(assignReviews(peerLeft, packages))).toEqual({ [LEAD]: ['docs', 'gone'], [THIRD]: ['api', 'ui'] });
+  });
+
+  it('puts each member on the candidate, then has every member verify it at once, read-only', () => {
+    let r = step(reviewing());
+    expect(r.actions).toEqual([checkoutOf(LEAD), checkoutOf(PEER), checkoutOf(THIRD)]);
+    expect(decide(r.next, settings)).toEqual([]);
+    r = step(ready(r.next, LEAD, PEER, THIRD));
+    expect(r.actions).toEqual([verifyOf(LEAD), verifyOf(PEER), verifyOf(THIRD)]);
+    // Without a repository there is nothing to put them on.
+    expect(decide(workshop({ phase: 'verify', round: 1 }), settings)).toEqual([verifyOf(LEAD), verifyOf(PEER), verifyOf(THIRD)]);
+  });
+
+  it('writes what the members found, then has the lead triage it; with nothing found it goes to sign-off', () => {
+    let s = step(ready(reviewing(), LEAD, PEER, THIRD)).next;
+    s = settle(s, LEAD, reported({ summary: 'Fine.', findings: [] }));
+    s = settle(s, PEER, reported({ summary: 'One issue.', findings: [{ package: 'api', severity: 'major', title: 'No retry', body: 'x' }] }));
+    let r = step(settle(s, THIRD, reported({ summary: 'Fine.', findings: [] })));
+    const peerDispatch = dispatchOf(r.next, PEER).id;
+    expect(r.actions).toEqual([{ type: 'record_findings', dispatchIds: [peerDispatch] }]);
+    r = step(r.next);
+    expect(r.actions).toEqual([{ type: 'transition', from: 'verify', to: 'triage', cycle: 0, round: 2, cause: { settled: 'verify', open: 1 } }]);
+
+    let quiet = step(ready(reviewing(), LEAD, PEER, THIRD)).next;
+    for (const a of [LEAD, PEER, THIRD]) quiet = settle(quiet, a, reported({ summary: 'Fine.', findings: [] }));
+    expect(decide(quiet, settings)).toEqual([{ type: 'transition', from: 'verify', to: 'sign_off', cycle: 0, round: 2, cause: { settled: 'verify', open: 0 } }]);
+  });
+
+  it('after a fix, has only the members whose findings it fixed verify again', () => {
+    const s = reviewing({
+      cycle: 1,
+      round: 3,
+      candidate: { ...candidate, cycle: 1, round: 2 },
+      findings: [finding('f1', { status: 'fixed' }), finding('f2', { status: 'rejected', authorAgentId: THIRD }), finding('f3', { status: 'fixed', source: 'check', authorAgentId: null })],
+      dispatches: [{ ...dispatchView(LEAD, 'verify', 0, 1), status: 'reported' }],
+    });
+    expect(decide(ready(s, LEAD, PEER, THIRD), settings)).toEqual([verifyOf(PEER, 3)]);
+    // Fixes that only answered failed checks need no one to verify again.
+    const checksOnly = { ...s, findings: [finding('f3', { status: 'fixed', source: 'check', authorAgentId: null })] };
+    expect(decide(checksOnly, settings)).toEqual([{ type: 'transition', from: 'verify', to: 'sign_off', cycle: 1, round: 4, cause: { settled: 'verify', open: 0 } }]);
+  });
+
+  it('applies the triage, then sends accepted findings to Fix in the next cycle, or the candidate to sign-off', () => {
+    const triaging = (findings: FindingView[]) =>
+      ready(reviewing({ phase: 'triage', round: 2, findings }), LEAD, PEER, THIRD);
+    let r = step(triaging([finding('f1'), finding('f2')]));
+    expect(r.actions).toEqual([expect.objectContaining({ type: 'dispatch', phase: 'triage', purpose: 'triage', agentId: LEAD, round: 2 })]);
+    const decisions = [
+      { finding: 'f1', decision: 'accept', reason: '' },
+      { finding: 'f2', decision: 'reject', reason: 'Out of scope' },
+    ];
+    r = step(settle(r.next, LEAD, reported({ summary: '', decisions })));
+    expect(r.actions).toEqual([{ type: 'apply_triage', dispatchId: dispatchOf(r.next, LEAD).id }]);
+    r = step(r.next);
+    expect(r.actions).toEqual([{ type: 'transition', from: 'triage', to: 'fix', cycle: 1, round: 0, cause: { settled: 'triage', accepted: 1 } }]);
+
+    let none = step(triaging([finding('f1')])).next;
+    none = step(settle(none, LEAD, reported({ summary: '', decisions: [{ finding: 'f1', decision: 'reject', reason: 'No' }] }))).next;
+    expect(decide(none, settings)).toEqual([{ type: 'transition', from: 'triage', to: 'sign_off', cycle: 0, round: 3, cause: { settled: 'triage', accepted: 0 } }]);
+  });
+
+  it('asks a person past the last fix cycle: another round, sign-off with known issues, or stop', () => {
+    const s = reviewing({ phase: 'check', cycle: 3, round: 0, candidate: { ...candidate, cycle: 3, status: 'failed' }, findings: [finding('f1', { status: 'accepted', source: 'check' })] });
+    let r = step(s);
+    expect(r.actions).toEqual([
+      { type: 'open_request', kind: 'fix_limit', dedupeKey: 'fix_limit:3', payload: { cycle: 3, accepted: 1 }, choices: ['another_round', 'sign_off', 'stop'] },
+    ]);
+    expect(decide(r.next, settings)).toEqual([]);
+    expect(decide(answer(r.next, 'fix_limit:3', 'another_round'), settings)).toMatchObject([{ type: 'transition', to: 'fix', cycle: 4 }]);
+    expect(decide(answer(r.next, 'fix_limit:3', 'sign_off'), settings)).toMatchObject([
+      { type: 'transition', to: 'sign_off', cycle: 3, cause: { settled: 'check', checks: 'failed', knownIssues: true } },
+    ]);
+    expect(decide(answer(r.next, 'fix_limit:3', 'stop'), settings)).toEqual([{ type: 'stop', reason: 'Stopped at the fix limit' }]);
+  });
+
+  it('turns accepted findings into fix packages built from the integration head, then checks the result again', () => {
+    let r = step(reviewing({ phase: 'fix', cycle: 1, round: 0, findings: [finding('f1', { status: 'accepted' })] }));
+    expect(r.actions).toEqual([{ type: 'plan_fixes', cycle: 1 }]);
+    r = step(r.next);
+    expect(r.actions).toEqual([{ type: 'package_op', kind: 'branch_package', packageKey: 'fix1', opKey: 'branch_package:1:0:fix1', startCommit: 'i1' }]);
+    r = step(opDone(r.next, 'branch_package:1:0:fix1', 'branched'));
+    expect(r.actions).toEqual([expect.objectContaining({ type: 'dispatch', phase: 'fix', purpose: 'fix', agentId: LEAD, packageKey: 'fix1', round: 0, readOnly: false })]);
+    r = step(settlePackage(r.next, 'fix1', reported({ summary: 'Fixed.' })));
+    expect(r.actions).toEqual([{ type: 'package_op', kind: 'checkpoint', packageKey: 'fix1', opKey: 'checkpoint:1:0:fix1' }]);
+    r = step(opDone(r.next, 'checkpoint:1:0:fix1', 'built'));
+    expect(r.actions).toEqual([{ type: 'package_op', kind: 'integrate', packageKey: 'fix1', opKey: 'integrate:1:0:fix1' }]);
+    r = step(opDone(r.next, 'integrate:1:0:fix1', 'integrated', 'i2'));
+    expect(r.actions).toEqual([
+      { type: 'close_fixes', cycle: 1 },
+      { type: 'transition', from: 'fix', to: 'check', cycle: 1, round: 1, cause: { settled: 'fix', packages: 1, skipped: 0 } },
+    ]);
+    // The plan's packages of cycle 0 are not scheduled again.
+    expect(r.actions.filter((a) => a.type === 'package_op')).toEqual([]);
+  });
+
+  it('goes straight back to Check when there is nothing left to fix', () => {
+    expect(decide(reviewing({ phase: 'fix', cycle: 1, round: 0 }), settings)).toEqual([
+      { type: 'close_fixes', cycle: 1 },
+      { type: 'transition', from: 'fix', to: 'check', cycle: 1, round: 1, cause: { settled: 'fix', packages: 0 } },
+    ]);
+  });
+});
+
+function dispatchView(agentId: string, purpose: DispatchView['purpose'], cycle: number, round: number): DispatchView {
+  return {
+    id: `${agentId}-${purpose}-${cycle}-${round}`,
+    phase: purpose === 'resolve' ? 'build' : (purpose as DispatchView['phase']),
+    purpose,
+    packageKey: '',
+    cycle,
+    round,
+    agentId,
+    status: 'pending',
+    report: null,
+    startedAtMs: null,
+    pausedAtMs: null,
+    elapsedMs: 0,
+    timeoutMs: 600_000,
+    cancelRequested: false,
+    waitingOnPerson: false,
+  };
+}

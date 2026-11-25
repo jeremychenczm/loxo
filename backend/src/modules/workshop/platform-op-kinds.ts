@@ -2,6 +2,7 @@ import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/client';
 import {
+  candidates,
   runs,
   workPackages,
   type IntegrationOutcome,
@@ -295,6 +296,24 @@ const parkPackage: PlatformOpHandler = async (op) => {
   return { ...result, worktree };
 };
 
+/**
+ * Puts a member's worktree on the candidate, detached, for them to read it
+ * in Verify, Triage and Sign-off. Their work is all on package branches, so
+ * the worktree must be clean; anything left there is refused, not lost.
+ */
+const checkoutCandidate: PlatformOpHandler = async (op) => {
+  const { workspace } = await worktreeOf(op);
+  const [candidate] = await db.select().from(candidates).where(eq(candidates.id, String(op.args.candidateId)));
+  if (!candidate) throw new Error('The candidate to read does not exist');
+  const state = await localGitDriver.headState(workspace.worktreePath);
+  if (state.head !== candidate.commit) {
+    if (!state.clean) throw new Error('The worktree has uncommitted changes; cannot put it on the candidate');
+    await localGitDriver.checkoutDetached(workspace.worktreePath, candidate.commit);
+  }
+  const worktree: WorktreeObservation = { id: workspace.id, status: 'ready', headCommit: candidate.commit, currentBranch: null, lastError: null };
+  return { worktree };
+};
+
 export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> = {
   prepare_worktree: prepareWorktree,
   branch_package: branchPackage,
@@ -304,6 +323,7 @@ export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> 
   finish_resolve: finishResolve,
   park_package: parkPackage,
   record_candidate: recordCandidate,
+  checkout_candidate: checkoutCandidate,
   run_checks: runChecks,
   reset_to_before: resetToBefore,
   reconcile_worktree: reconcileWorktree,

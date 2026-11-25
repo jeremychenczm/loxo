@@ -15,12 +15,21 @@ export const CONTROL_PLANE_TOOLS = [
   'submit_exploration',
   'submit_plan',
   'submit_plan_review',
+  'submit_verification',
+  'submit_triage',
 ] as const;
 
 export type ControlPlaneTool = (typeof CONTROL_PLANE_TOOLS)[number];
 
 /** Phase report tools the control plane takes; a phase whose tool is not listed gets no report tool. */
-const OFFERED_REPORT_TOOLS: readonly string[] = ['submit_exploration', 'submit_plan', 'submit_plan_review', 'submit_result'];
+const OFFERED_REPORT_TOOLS: readonly string[] = [
+  'submit_exploration',
+  'submit_plan',
+  'submit_plan_review',
+  'submit_result',
+  'submit_verification',
+  'submit_triage',
+];
 
 /**
  * The tools a run is offered. A review run judges; a legacy worker run moves
@@ -75,6 +84,17 @@ export function describeTool(tool: ControlPlaneTool, workshop: boolean): string 
       return [
         'Submit your review of the plan, once.',
         '`verdict`: approve, or object. An objection needs `comments` saying what to change; the lead revises the plan once, and a person decides if objections remain.',
+      ].join(' ');
+    case 'submit_verification':
+      return [
+        'Submit your verification of the candidate, once.',
+        '`summary`: what you checked and how. `findings`: each problem you found, with the `package` it is in (its key; leave it out for the result as a whole), a `severity` (blocker, major or minor), a short `title` and a `body` saying where it is and why it is wrong. No findings means you found nothing to fix.',
+      ].join(' ');
+    case 'submit_triage':
+      return [
+        'Submit your triage of the open findings, once.',
+        '`decisions`: one for every open finding, by its id: accept it to have it fixed (optionally naming the `package` to fix it in), or reject it with a `reason`.',
+        'A triage that leaves a finding out or rejects one without a reason is refused with the problems; fix it and call again.',
       ].join(' ');
   }
 }

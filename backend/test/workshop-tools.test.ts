@@ -267,3 +267,51 @@ describe('submit_plan_review', () => {
     });
   });
 });
+
+describe('submit_verification and submit_triage', () => {
+  const context = { members: [], packageKeys: ['api', 'ui'], openFindings: ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] };
+  const [f1, f2] = context.openFindings as [string, string];
+
+  it('normalizes a verification, and refuses a finding about a package not in the plan', () => {
+    expect(parseReport('submit_verification', { summary: 'Read it.' }, context)).toEqual({ summary: 'Read it.', findings: [] });
+    expect(
+      parseReport('submit_verification', { summary: 'One.', findings: [{ severity: 'minor', title: 'Typo', body: 'In the readme.' }] }, context)
+    ).toEqual({ summary: 'One.', findings: [{ package: null, severity: 'minor', title: 'Typo', body: 'In the readme.' }] });
+    expect(() =>
+      parseReport('submit_verification', { summary: 'x', findings: [{ package: 'db', severity: 'major', title: 't', body: 'b' }] }, context)
+    ).toThrow(/finding 1: package "db" is not in the plan/);
+    expect(() => parseReport('submit_verification', { summary: 'x', findings: [{ severity: 'fatal', title: 't', body: 'b' }] }, context)).toThrow();
+  });
+
+  it('takes a triage that decides every open finding once, rejections with a reason', () => {
+    expect(
+      parseReport(
+        'submit_triage',
+        { decisions: [{ finding: f1, decision: 'accept', package: 'ui' }, { finding: f2, decision: 'reject', reason: 'Out of scope' }] },
+        context
+      )
+    ).toEqual({
+      summary: '',
+      decisions: [
+        { finding: f1, decision: 'accept', reason: '', package: 'ui' },
+        { finding: f2, decision: 'reject', reason: 'Out of scope', package: null },
+      ],
+    });
+    expect(() => parseReport('submit_triage', { decisions: [{ finding: f1, decision: 'accept' }] }, context)).toThrow(
+      new RegExp(`decide every open finding; missing ${f2}`)
+    );
+    expect(() =>
+      parseReport('submit_triage', { decisions: [{ finding: f1, decision: 'reject' }, { finding: f2, decision: 'accept' }] }, context)
+    ).toThrow(new RegExp(`rejecting finding ${f1} needs a reason`));
+    expect(() =>
+      parseReport(
+        'submit_triage',
+        { decisions: [{ finding: f1, decision: 'accept' }, { finding: f1, decision: 'accept' }, { finding: f2, decision: 'accept', package: 'db' }] },
+        context
+      )
+    ).toThrow(/is decided twice.*package "db" is not in the plan/);
+    expect(() =>
+      parseReport('submit_triage', { decisions: [{ finding: '33333333-3333-4333-8333-333333333333', decision: 'accept' }, { finding: f1, decision: 'accept' }, { finding: f2, decision: 'accept' }] }, context)
+    ).toThrow(/is not waiting on triage/);
+  });
+});

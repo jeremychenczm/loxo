@@ -6,6 +6,7 @@ import {
   agents,
   controlPlaneRequests,
   dispatchReports,
+  findings,
   tasks,
   runs,
   TERMINAL_CONTROL_PLANE_TOOLS,
@@ -33,7 +34,7 @@ import { getWorkspace } from '../code-workspaces/workspace.service';
 import { conflictFilesOf } from '../workshop/conflicts';
 import { dispatchOf } from '../workshop/dispatch-info';
 import { agentPhase } from '../workshop/phases';
-import { MAX_EXPLORATION_QUESTIONS, MAX_PACKAGES, parseReport } from '../workshop/reports';
+import { MAX_EXPLORATION_QUESTIONS, MAX_FINDINGS, MAX_PACKAGES, parseReport, type ReportContext } from '../workshop/reports';
 import type { WorkshopMaterials } from '../workshop/materials';
 import { activeMembers, workshopRunView } from '../workshop/run-view';
 import { describeTool, toolsForRun, type ControlPlaneTool } from './names';
@@ -348,9 +349,27 @@ export async function submitDispatchReport(
 ): Promise<DispatchReportResult> {
   if (!ctx.run.dispatchId) throw badRequest('not_a_workshop_run', 'Only workshop runs submit this report');
   const dispatch = await assertReportTool(ctx.run.dispatchId, tool);
-  const context = tool === 'submit_plan' ? { members: await activeMembers(dispatch.taskId) } : undefined;
+  const context =
+    tool === 'submit_plan'
+      ? { members: await activeMembers(dispatch.taskId) }
+      : tool === 'submit_verification' || tool === 'submit_triage'
+        ? await findingContext(dispatch.taskId)
+        : undefined;
   const parsed = parseReport(tool, report, context);
   return controlPlaneWrite(ctx, tool, parsed, (tx) => insertDispatchReport(tx, ctx, tool, parsed));
+}
+
+/** What a finding may name: the plan's packages; and the findings waiting on triage. */
+async function findingContext(taskId: string): Promise<ReportContext> {
+  const packages = await db
+    .select({ key: workPackages.key })
+    .from(workPackages)
+    .where(and(eq(workPackages.taskId, taskId), eq(workPackages.cycle, 0)));
+  const open = await db
+    .select({ id: findings.id })
+    .from(findings)
+    .where(and(eq(findings.taskId, taskId), eq(findings.status, 'open')));
+  return { members: [], packageKeys: packages.map((p) => p.key), openFindings: open.map((f) => f.id) };
 }
 
 /** A workshop run reports only through its dispatch's phase tool. */
@@ -652,5 +671,56 @@ const TOOL_DEFS: Record<
       additionalProperties: false,
     },
     execute: async (ctx, args) => JSON.stringify(await submitDispatchReport(ctx, 'submit_plan_review', args)),
+  },
+  submit_verification: {
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string' },
+        findings: {
+          type: 'array',
+          maxItems: MAX_FINDINGS,
+          items: {
+            type: 'object',
+            properties: {
+              package: { type: 'string' },
+              severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+              title: { type: 'string' },
+              body: { type: 'string' },
+            },
+            required: ['severity', 'title', 'body'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['summary'],
+      additionalProperties: false,
+    },
+    execute: async (ctx, args) => JSON.stringify(await submitDispatchReport(ctx, 'submit_verification', args)),
+  },
+  submit_triage: {
+    parameters: {
+      type: 'object',
+      properties: {
+        decisions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              finding: { type: 'string' },
+              decision: { type: 'string', enum: ['accept', 'reject'] },
+              reason: { type: 'string' },
+              package: { type: 'string' },
+            },
+            required: ['finding', 'decision'],
+            additionalProperties: false,
+          },
+        },
+        summary: { type: 'string' },
+      },
+      required: ['decisions'],
+      additionalProperties: false,
+    },
+    execute: async (ctx, args) => JSON.stringify(await submitDispatchReport(ctx, 'submit_triage', args)),
   },
 };

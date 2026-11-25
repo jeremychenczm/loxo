@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import { db, type Tx } from '../../db/client';
 import { canonicalJson } from '../../lib/canonical-json';
 import {
   agents,
   candidates,
+  dispatchReports,
   dispatches,
+  findings,
   humanRequests,
   phaseTransitions,
   platformOps,
@@ -26,6 +28,7 @@ import { findRepository } from '../code-workspaces/workspace.service';
 import { crashPoint } from '../ownership/crash-points';
 import { storage } from '../../storage/layout';
 import { pinPlan, recordPlan } from './plans';
+import type { TriageReport, VerificationReport } from './reports';
 import { queuePlatformRun, requestPlatformOp } from './platform-ops';
 import { createQueuedRun, worktreeGateKey } from '../runs/runs.service';
 import { decide, type Action, type EngineSettings } from './engine';
@@ -365,6 +368,36 @@ async function applyAction(tx: Tx, task: Task, action: Action, queued: Run[]): P
     case 'check_op':
       queued.push(...(await requestCheckOp(tx, task, action)));
       return;
+    case 'checkout_candidate': {
+      const [worktree] = await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'member'), eq(workspaces.agentId, action.agentId), LIVE_WORKTREE));
+      if (!worktree) throw new Error(`Member ${action.agentId} has no worktree to read the candidate in`);
+      const { run } = await requestPlatformOp(tx, {
+        userId: task.userId,
+        taskId: task.id,
+        opKey: action.opKey,
+        kind: 'checkout_candidate',
+        args: { candidateId: action.candidateId },
+        workspaceId: worktree.id,
+        // Not tied to a phase: asked for in Verify, it may only run once Triage has begun.
+      });
+      if (run) queued.push(run);
+      return;
+    }
+    case 'record_findings':
+      await recordFindings(tx, task, action.dispatchIds);
+      return;
+    case 'apply_triage':
+      await applyTriage(tx, task, action.dispatchId);
+      return;
+    case 'plan_fixes':
+      await planFixes(tx, task, action.cycle);
+      return;
+    case 'close_fixes':
+      await closeFixes(tx, task, action.cycle);
+      return;
     case 'recover_worktree': {
       // Exempt from the quarantine at admission; settling it releases the worktree.
       const { run } = await requestPlatformOp(tx, {
@@ -531,10 +564,131 @@ async function requestPackageOp(tx: Tx, task: Task, action: Extract<Action, { ty
     kind: action.kind,
     args,
     workspaceId: worktree.id,
-    phase: 'build',
+    // Build or Fix: package operations never outlive their phase.
+    phase: task.phase,
     cycle: task.cycle,
   });
   return run ? [run] : [];
+}
+
+/** Writes the findings reported by these dispatches, once each: a report is keyed by its dispatch and place. */
+async function recordFindings(tx: Tx, task: Task, dispatchIds: string[]): Promise<void> {
+  const [candidate] = await tx
+    .select({ id: candidates.id })
+    .from(candidates)
+    .where(eq(candidates.taskId, task.id))
+    .orderBy(desc(candidates.version))
+    .limit(1);
+  for (const dispatchId of dispatchIds) {
+    const [row] = await tx
+      .select({ dispatch: dispatches, report: dispatchReports.report })
+      .from(dispatches)
+      .innerJoin(dispatchReports, eq(dispatchReports.dispatchId, dispatches.id))
+      .where(eq(dispatches.id, dispatchId));
+    if (!row) continue;
+    const reported = (row.report as unknown as VerificationReport).findings ?? [];
+    for (const [ordinal, f] of reported.entries()) {
+      await tx
+        .insert(findings)
+        .values({
+          taskId: task.id,
+          cycle: row.dispatch.cycle,
+          candidateId: candidate?.id ?? null,
+          source: row.dispatch.purpose === 'sign_off' ? 'sign_off' : 'review',
+          dispatchId,
+          authorAgentId: row.dispatch.agentId,
+          packageKey: f.package,
+          severity: f.severity,
+          ordinal,
+          title: f.title,
+          body: f.body,
+        })
+        .onConflictDoNothing();
+    }
+  }
+}
+
+/** Applies the lead's decisions to the findings still open; a decision about one already decided changes nothing. */
+async function applyTriage(tx: Tx, task: Task, dispatchId: string): Promise<void> {
+  const [report] = await tx.select().from(dispatchReports).where(eq(dispatchReports.dispatchId, dispatchId));
+  if (!report) return;
+  for (const d of (report.report as unknown as TriageReport).decisions) {
+    await tx
+      .update(findings)
+      .set({
+        status: d.decision === 'accept' ? 'accepted' : 'rejected',
+        triageReason: d.reason || null,
+        ...(d.decision === 'accept' && d.package ? { packageKey: d.package } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(findings.id, d.finding), eq(findings.taskId, task.id), eq(findings.status, 'open')));
+  }
+}
+
+/**
+ * One fix package per plan package with accepted findings, owned by that
+ * package's owner while they take part (the lead otherwise), and one for the
+ * lead with the findings about the result as a whole. Each starts from the
+ * integration head; keyed by cycle, so planning again adds nothing.
+ */
+async function planFixes(tx: Tx, task: Task, cycle: number): Promise<void> {
+  const accepted = await tx
+    .select()
+    .from(findings)
+    .where(and(eq(findings.taskId, task.id), eq(findings.status, 'accepted')));
+  const planned = await tx.select().from(workPackages).where(and(eq(workPackages.taskId, task.id), eq(workPackages.cycle, 0)));
+  if (accepted.length === 0 || planned.length === 0) return;
+  const taking = new Set(
+    (
+      await tx
+        .select({ agentId: taskMembers.agentId })
+        .from(taskMembers)
+        .where(and(eq(taskMembers.taskId, task.id), eq(taskMembers.state, 'active')))
+    ).map((m) => m.agentId)
+  );
+  const lead = snapshotOf(task)?.leadAgentId ?? task.leadAgentId;
+  const groups = new Map<string, typeof accepted>();
+  for (const f of accepted) {
+    const home = planned.find((p) => p.key === f.packageKey);
+    const key = home ? `${home.key}-fix${cycle}` : `fix${cycle}`;
+    groups.set(key, [...(groups.get(key) ?? []), f]);
+  }
+  for (const [key, group] of groups) {
+    const home = planned.find((p) => p.key === group[0]!.packageKey);
+    const owner = home?.ownerAgentId && taking.has(home.ownerAgentId) ? home.ownerAgentId : lead;
+    await tx
+      .insert(workPackages)
+      .values({
+        taskId: task.id,
+        planId: planned[0]!.planId,
+        key,
+        title: home ? `Fix ${home.key}: ${home.title}` : 'Fix the result as a whole',
+        ownerAgentId: owner,
+        area: home?.area ?? 'Wherever the findings point',
+        dependsOn: [],
+        acceptance: group.map((f) => f.title),
+        cycle,
+        findingIds: group.map((f) => f.id),
+      })
+      .onConflictDoNothing();
+  }
+}
+
+/** Once a cycle's fix packages are in or skipped: the findings of those merged are fixed, those of skipped ones rejected. */
+async function closeFixes(tx: Tx, task: Task, cycle: number): Promise<void> {
+  const fixes = await tx.select().from(workPackages).where(and(eq(workPackages.taskId, task.id), eq(workPackages.cycle, cycle)));
+  for (const fix of fixes) {
+    if (fix.findingIds.length === 0) continue;
+    const skipped = fix.status === 'skipped';
+    await tx
+      .update(findings)
+      .set({
+        status: skipped ? 'rejected' : 'fixed',
+        ...(skipped ? { triageReason: 'A person skipped the package that was to fix it' } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(inArray(findings.id, fix.findingIds), eq(findings.status, 'accepted')));
+  }
 }
 
 /**

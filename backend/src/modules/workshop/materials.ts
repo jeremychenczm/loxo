@@ -1,8 +1,24 @@
-import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Executor } from '../../db/client';
-import { dispatchReports, dispatches, humanRequests, plans, workPackages, type Dispatch, type PlanSource, type WorkPackage } from '../../db/schema';
+import {
+  candidates,
+  checkRuns,
+  dispatchReports,
+  dispatches,
+  findings,
+  humanRequests,
+  plans,
+  taskMembers,
+  tasks,
+  workPackages,
+  type Dispatch,
+  type Finding,
+  type PlanSource,
+  type WorkPackage,
+} from '../../db/schema';
+import { snapshotOf } from './state';
 import { conflictOf, mergedBefore } from './conflicts';
-import { questionsKey, REASSIGN_PREFIX } from './engine';
+import { assignReviews, questionsKey, REASSIGN_PREFIX } from './engine';
 import type { ExplorationReport, PlanReport, PlanReviewReport } from './reports';
 
 /** A plan as members read it: owners by name. */
@@ -45,6 +61,35 @@ export interface ConflictMaterial {
   merged: { key: string; title: string; owner: string; area: string }[];
 }
 
+/** The candidate under review and how its checks came out. */
+export interface CandidateMaterial {
+  version: number;
+  commit: string;
+  /** The commit the workshop built on. */
+  base: string | null;
+  checks: { name: string; status: string }[];
+}
+
+/** A finding as members read it: authors by name. */
+export interface FindingMaterial {
+  id: string;
+  source: string;
+  author: string | null;
+  package: string | null;
+  severity: string;
+  title: string;
+  body: string;
+  status: string;
+  reason: string | null;
+}
+
+/** What a member reviews: the packages assigned to them, never their own, and what they raised before. */
+export interface ReviewMaterial {
+  packages: { key: string; title: string; owner: string; area: string; acceptance: string[] }[];
+  /** On a review after a fix: the findings this member raised last time, and what became of them. */
+  earlier: FindingMaterial[];
+}
+
 /**
  * What a phase gives its participants to work from. Plan: every member's
  * exploration and the person's answer to their questions, and when revising,
@@ -63,6 +108,10 @@ export interface WorkshopMaterials {
   objections?: { member: string; comments: string }[];
   package?: PackageMaterial;
   conflict?: ConflictMaterial;
+  candidate?: CandidateMaterial;
+  review?: ReviewMaterial;
+  /** Triage: the findings waiting on a decision. Fix: the findings the package fixes. */
+  findings?: FindingMaterial[];
 }
 
 type NameOf = (agentId: string | null) => string;
@@ -82,7 +131,21 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
       const latest = await latestPlan(dispatch, ex);
       return latest ? { plan: planMaterial(latest, nameOf) } : {};
     }
-    case 'build': {
+    case 'verify':
+      return {
+        ...(await candidateMaterial(dispatch.taskId, ex)),
+        review: await reviewMaterial(dispatch, nameOf, ex),
+      };
+    case 'triage': {
+      const open = await ex
+        .select()
+        .from(findings)
+        .where(and(eq(findings.taskId, dispatch.taskId), eq(findings.status, 'open')))
+        .orderBy(asc(findings.createdAt), asc(findings.ordinal));
+      return { ...(await candidateMaterial(dispatch.taskId, ex)), findings: open.map((f) => findingMaterial(f, nameOf)) };
+    }
+    case 'build':
+    case 'fix': {
       const [own] = await ex
         .select()
         .from(workPackages)
@@ -108,6 +171,11 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
           branch: own.branch,
           decision: await lastDecision(own, nameOf, ex),
         },
+        ...(own.findingIds.length > 0
+          ? {
+              findings: (await ex.select().from(findings).where(inArray(findings.id, own.findingIds))).map((f) => findingMaterial(f, nameOf)),
+            }
+          : {}),
         ...(conflict
           ? {
               conflict: {
@@ -127,6 +195,66 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
     default:
       return {};
   }
+}
+
+async function candidateMaterial(taskId: string, ex: Executor): Promise<Pick<WorkshopMaterials, 'candidate'>> {
+  const [candidate] = await ex.select().from(candidates).where(eq(candidates.taskId, taskId)).orderBy(desc(candidates.version)).limit(1);
+  if (!candidate) return {};
+  const [task] = await ex.select().from(tasks).where(eq(tasks.id, taskId));
+  const checks = await ex
+    .select({ name: checkRuns.name, status: checkRuns.status })
+    .from(checkRuns)
+    .where(eq(checkRuns.candidateId, candidate.id))
+    .orderBy(asc(checkRuns.name));
+  return {
+    candidate: { version: candidate.version, commit: candidate.commit, base: (task && snapshotOf(task)?.baseCommit) ?? null, checks },
+  };
+}
+
+function findingMaterial(f: Finding, nameOf: NameOf): FindingMaterial {
+  return {
+    id: f.id,
+    source: f.source,
+    author: f.authorAgentId ? nameOf(f.authorAgentId) : null,
+    package: f.packageKey,
+    severity: f.severity,
+    title: f.title,
+    body: f.body,
+    status: f.status,
+    reason: f.triageReason,
+  };
+}
+
+/** The plan packages this member reviews, by the same assignment the engine uses, and their findings from the cycle before. */
+async function reviewMaterial(dispatch: Dispatch, nameOf: NameOf, ex: Executor): Promise<ReviewMaterial> {
+  const [task] = await ex.select().from(tasks).where(eq(tasks.id, dispatch.taskId));
+  const roster = (task && snapshotOf(task)?.roster) ?? [];
+  const skipped = new Set(
+    (
+      await ex
+        .select({ agentId: taskMembers.agentId })
+        .from(taskMembers)
+        .where(and(eq(taskMembers.taskId, dispatch.taskId), eq(taskMembers.state, 'skipped')))
+    ).map((r) => r.agentId)
+  );
+  const packages = await ex.select().from(workPackages).where(and(eq(workPackages.taskId, dispatch.taskId), eq(workPackages.cycle, 0)));
+  const assigned = assignReviews(
+    roster.map((agentId) => ({ agentId, skipped: skipped.has(agentId) })),
+    packages
+  ).get(dispatch.agentId ?? '') ?? [];
+  const earlier = dispatch.cycle > 0 && dispatch.agentId
+    ? await ex
+        .select()
+        .from(findings)
+        .where(and(eq(findings.taskId, dispatch.taskId), eq(findings.cycle, dispatch.cycle - 1), eq(findings.authorAgentId, dispatch.agentId)))
+        .orderBy(asc(findings.createdAt), asc(findings.ordinal))
+    : [];
+  return {
+    packages: packages
+      .filter((p) => assigned.includes(p.key))
+      .map((p) => ({ key: p.key, title: p.title, owner: nameOf(p.ownerAgentId), area: p.area, acceptance: p.acceptance })),
+    earlier: earlier.map((f) => findingMaterial(f, nameOf)),
+  };
 }
 
 /** The latest answer a person gave about the package, as its owner needs to know it. */

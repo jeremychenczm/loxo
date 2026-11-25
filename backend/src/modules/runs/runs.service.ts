@@ -207,13 +207,31 @@ const opCurrent = () =>
       AND (t.phase IS NULL OR t.phase NOT IN ('done', 'stopped') OR o.kind = 'cleanup')
       AND (o.phase IS NULL OR (o.phase = t.phase AND o.cycle IS NOT DISTINCT FROM t.cycle))))`;
 
-/** Cancels a queued workshop or platform run whose dispatch or operation is no longer current; it never started, so nothing else changes. */
+/**
+ * Cancels a queued workshop or platform run whose dispatch or operation is
+ * no longer current; it never started, so nothing else changes, except that
+ * an operation left wanted with no run to carry it is cancelled too, so
+ * nothing waits on it.
+ */
 export async function cancelStaleRun(runId: string, executor: Executor = db): Promise<boolean> {
   const rows = await executor
     .update(runs)
     .set({ status: 'cancelled', stopReason: 'stale', error: 'Its workshop moved on before it started', finishedAt: new Date() })
     .where(and(eq(runs.id, runId), eq(runs.status, 'queued'), sql`NOT (${dispatchCurrent()} AND ${opCurrent()})`))
-    .returning({ id: runs.id });
+    .returning({ id: runs.id, opId: runs.opId });
+  const opId = rows[0]?.opId;
+  if (opId) {
+    await executor
+      .update(platformOps)
+      .set({ status: 'cancelled', error: 'Its workshop moved on before it ran', updatedAt: new Date() })
+      .where(
+        and(
+          eq(platformOps.id, opId),
+          eq(platformOps.status, 'wanted'),
+          sql`NOT EXISTS (SELECT 1 FROM ${runs} r WHERE r.op_id = ${opId} AND r.status IN ('queued', 'running', 'interrupted'))`
+        )
+      );
+  }
   return rows.length > 0;
 }
 

@@ -1,10 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client';
-import { agents, candidates, checkRuns, dispatches, findings, phaseTransitions, runs, tasks, workspaces, type Agent } from '../src/db/schema';
+import {
+  agents,
+  candidates,
+  checkRuns,
+  dispatches,
+  findings,
+  humanRequests,
+  phaseTransitions,
+  runs,
+  tasks,
+  workPackages,
+  workspaces,
+  type Agent,
+} from '../src/db/schema';
 import { createApp } from '../src/http/app';
 import { submitDispatchReport, submitResult } from '../src/modules/control-plane/tools';
 import { setTaskHostFactoryForTests } from '../src/modules/runs/task-run';
@@ -117,15 +130,36 @@ describe('the check phase', () => {
     expect(toVerify!.cause).toEqual({ settled: 'check', candidate: 1 });
   });
 
-  it('sends a candidate whose check fails to Fix in the next cycle, with the failure as an accepted finding', { timeout: T }, async () => {
+  it('sends a failing candidate to Fix cycle after cycle, then asks a person once the fix cycles run out', { timeout: T }, async () => {
+    // Nothing the members do makes this check pass.
     const taskId = await workshopWithChecks("require('fs').statSync('docs.txt')");
     const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
-    expect(task).toMatchObject({ phase: 'fix', cycle: 1 });
-    const [c] = await db.select().from(candidates).where(eq(candidates.taskId, taskId));
-    expect(c!.status).toBe('failed');
-    const raised = await db.select().from(findings).where(eq(findings.taskId, taskId));
-    expect(raised).toHaveLength(1);
-    expect(raised[0]).toMatchObject({ source: 'check', severity: 'blocker', status: 'accepted', cycle: 0, title: 'Check api-present failed' });
+    expect(task).toMatchObject({ phase: 'check', cycle: 3 });
+    const transitions = await db.select().from(phaseTransitions).where(eq(phaseTransitions.taskId, taskId)).orderBy(asc(phaseTransitions.createdAt));
+    expect(transitions.slice(5).map((t) => `${t.toPhase}:${t.cycle}`)).toEqual(['check:0', 'fix:1', 'check:1', 'fix:2', 'check:2', 'fix:3', 'check:3']);
+    const versions = await db.select().from(candidates).where(eq(candidates.taskId, taskId)).orderBy(asc(candidates.version));
+    expect(versions.map((c) => [c.cycle, c.status])).toEqual([
+      [0, 'failed'],
+      [1, 'failed'],
+      [2, 'failed'],
+      [3, 'failed'],
+    ]);
+    // Each failure was a finding fixed by the next cycle's package for the lead; the last is still open to fix.
+    const raised = await db.select().from(findings).where(eq(findings.taskId, taskId)).orderBy(asc(findings.cycle));
+    expect(raised.map((f) => [f.cycle, f.source, f.status])).toEqual([
+      [0, 'check', 'fixed'],
+      [1, 'check', 'fixed'],
+      [2, 'check', 'fixed'],
+      [3, 'check', 'accepted'],
+    ]);
     expect(raised[0]!.body).toContain('docs.txt');
+    const fixes = await db.select().from(workPackages).where(and(eq(workPackages.taskId, taskId), gt(workPackages.cycle, 0))).orderBy(asc(workPackages.cycle));
+    expect(fixes.map((p) => [p.key, p.status])).toEqual([
+      ['fix1', 'integrated'],
+      ['fix2', 'integrated'],
+      ['fix3', 'integrated'],
+    ]);
+    const [limit] = await db.select().from(humanRequests).where(and(eq(humanRequests.taskId, taskId), eq(humanRequests.status, 'open')));
+    expect(limit).toMatchObject({ kind: 'fix_limit', payload: { cycle: 3, accepted: 1 }, choices: ['another_round', 'sign_off', 'stop'] });
   });
 });

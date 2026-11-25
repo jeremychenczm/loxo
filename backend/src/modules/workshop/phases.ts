@@ -38,7 +38,7 @@ export const PHASES: Record<WorkshopPhase, PhaseSpec> = {
   },
   build: { kind: 'agent', purpose: 'build', participants: 'lead', readOnly: false, blind: false, reportTool: 'submit_result' },
   check: { kind: 'platform' },
-  verify: { kind: 'agent', purpose: 'verify', participants: 'others', readOnly: true, blind: true, reportTool: 'submit_verification' },
+  verify: { kind: 'agent', purpose: 'verify', participants: 'all', readOnly: true, blind: true, reportTool: 'submit_verification' },
   triage: { kind: 'agent', purpose: 'triage', participants: 'lead', readOnly: true, blind: false, reportTool: 'submit_triage' },
   fix: { kind: 'agent', purpose: 'fix', participants: 'lead', readOnly: false, blind: false, reportTool: 'submit_result' },
   sign_off: { kind: 'agent', purpose: 'sign_off', participants: 'signers', readOnly: true, blind: true, reportTool: 'submit_sign_off' },

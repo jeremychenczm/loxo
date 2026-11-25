@@ -177,6 +177,17 @@ describe('platform runs', () => {
     expect(calls).not.toContain('stale:1');
   });
 
+  it('cancels an operation of a phase the workshop left along with its queued run, so nothing waits on it', async () => {
+    const taskId = await newTask();
+    const { op, run } = await ask(taskId, 'left:1');
+    // Asked for in Build; the task is no longer there.
+    await db.update(platformOps).set({ phase: 'build', cycle: 0 }).where(eq(platformOps.id, op.id));
+    expect(await promoteQueuedRun(run!)).toBe(false);
+    expect((await db.select().from(runs).where(eq(runs.id, run!.id)))[0]).toMatchObject({ status: 'cancelled', stopReason: 'stale' });
+    expect(await opRow(op.id)).toMatchObject({ status: 'cancelled', error: 'Its workshop moved on before it ran' });
+    expect(calls).not.toContain('left:1');
+  });
+
   it('hands an operation interrupted by a shutdown to a follow-up run, without timeline entries', async () => {
     const taskId = await newTask();
     const { op, run } = await ask(taskId, 'handoff:1');

@@ -1,6 +1,14 @@
 import type { Agent, WorkshopPhase } from '../../db/schema';
 import { describeTool, type ControlPlaneTool } from '../control-plane/names';
-import type { ConflictMaterial, PackageMaterial, PlanMaterial, WorkshopMaterials } from '../workshop/materials';
+import type {
+  CandidateMaterial,
+  ConflictMaterial,
+  FindingMaterial,
+  PackageMaterial,
+  PlanMaterial,
+  ReviewMaterial,
+  WorkshopMaterials,
+} from '../workshop/materials';
 import type { WorkshopRunView } from '../workshop/run-view';
 
 const MAX_PROMPT_CHARS = 24_000;
@@ -164,6 +172,21 @@ const PHASE_GUIDANCE: Partial<Record<WorkshopPhase, string[]>> = {
     'Make the change in your worktree. No placeholders and no descriptions of work you did not do.',
     'Finish by calling submit_result with a concise work report that names the files you created or changed. If you cannot finish the package, call submit_result with outcome blocked and say what stops you; a person decides how it goes on.',
   ],
+  verify: [
+    "Verify phase. Review the candidate below on your own; you will not see the other members' findings, and they will not see yours, until everyone has reported.",
+    'Your worktree is on the candidate. Read the packages assigned to you (never your own) against their acceptance criteria, and the result as a whole against the brief; the platform has already run the checks listed. Do not change any files.',
+    'Finish by calling submit_verification once, with a finding for each real problem, naming its package. No findings means you found nothing to fix.',
+  ],
+  triage: [
+    'Triage phase. You are the lead: decide every open finding below.',
+    'Accept a finding that has to be fixed before the result is delivered; reject one that is wrong, out of scope or not worth fixing, and say why. Accepted findings go back to their package owners to fix.',
+    'Finish by calling submit_triage once, with a decision for every open finding.',
+  ],
+  fix: [
+    'Fix phase. Fix the findings listed below in your fix package, and only those.',
+    'Make the change in your worktree. No placeholders and no descriptions of work you did not do.',
+    'Finish by calling submit_result with a concise report of how you fixed each finding. If you cannot, call submit_result with outcome blocked and say why.',
+  ],
 };
 
 /** A resolve runs inside Build, on the member's own package branch. */
@@ -235,6 +258,28 @@ function formatConflict(c: ConflictMaterial): string {
     .join('\n');
 }
 
+function formatCandidate(c: CandidateMaterial): string {
+  const checks = c.checks.length ? c.checks.map((k) => `${k.name}: ${k.status}`).join('; ') : 'none configured';
+  return [`Candidate ${c.version}: commit ${c.commit}${c.base ? `, built on ${c.base}` : ''}.`, `Checks run by the platform: ${checks}`].join('\n');
+}
+
+function formatReview(r: ReviewMaterial): string {
+  const packages = r.packages.length
+    ? ['Packages assigned to you:', ...r.packages.map((p) => `- ${p.key}: ${p.title} (owner ${p.owner}; area ${p.area})\n  Acceptance: ${p.acceptance.join('; ')}`)].join('\n')
+    : 'No package is assigned to you; review the result as a whole.';
+  const earlier = r.earlier.length
+    ? ['What you raised last time, and what became of it:', ...r.earlier.map(formatFinding)].join('\n')
+    : '';
+  return [packages, earlier].filter(Boolean).join('\n\n');
+}
+
+function formatFinding(f: FindingMaterial): string {
+  const where = f.package ? `package ${f.package}` : 'the result as a whole';
+  const by = f.author ? `${f.source}, from ${f.author}` : f.source;
+  const reason = f.reason ? ` (${f.reason})` : '';
+  return `- [${f.id}] ${f.severity}, ${where}, ${by}, ${f.status}${reason}: ${f.title}\n  ${f.body.replace(/\s+/g, ' ').slice(0, 1_000)}`;
+}
+
 /** The phase materials as prompt text, cut to length with a pointer to get_task. */
 export function formatMaterials(materials: WorkshopMaterials): string {
   const parts: string[] = [];
@@ -251,8 +296,14 @@ export function formatMaterials(materials: WorkshopMaterials): string {
         : "The members' questions got no answer in time; plan without one, and say in the plan what you assumed."
     );
   }
+  if (materials.candidate) parts.push(formatCandidate(materials.candidate));
+  if (materials.review) parts.push(formatReview(materials.review));
   if (materials.plan) parts.push(formatPlan(materials.plan));
   if (materials.package) parts.push(formatPackage(materials.package));
+  if (materials.findings) {
+    const heading = materials.package ? 'Findings to fix:' : 'Open findings to decide:';
+    parts.push([heading, ...materials.findings.map(formatFinding)].join('\n'));
+  }
   if (materials.conflict) parts.push(formatConflict(materials.conflict));
   if (materials.objections?.length) {
     const version = materials.plan?.version ?? 1;

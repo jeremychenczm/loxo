@@ -629,7 +629,10 @@ export type Plan = typeof plans.$inferSelect;
  */
 export type WorkPackageStatus = 'pending' | 'branched' | 'built' | 'conflicted' | 'resolving' | 'integrated' | 'skipped';
 
-/** The packages of the pinned plan, one row each; keys are unique within a task. */
+/**
+ * The packages of the pinned plan, one row each, and the fix packages of
+ * later cycles; keys are unique within a task.
+ */
 export const workPackages = pgTable(
   'work_packages',
   {
@@ -645,6 +648,10 @@ export const workPackages = pgTable(
     ownerAgentId: uuid('owner_agent_id').references(() => agents.id, { onDelete: 'set null' }),
     area: text('area').notNull(),
     dependsOn: jsonb('depends_on').$type<string[]>().notNull().default([]),
+    /** 0 for the plan's packages; a fix package belongs to the cycle that fixes its findings. */
+    cycle: integer('cycle').notNull().default(0),
+    /** The accepted findings a fix package fixes. */
+    findingIds: jsonb('finding_ids').$type<string[]>().notNull().default([]),
     acceptance: jsonb('acceptance').$type<string[]>().notNull().default([]),
     status: text('status').$type<WorkPackageStatus>().notNull().default('pending'),
     /** Starts at 0; a reassignment continues on a new branch and bumps it. */
@@ -802,6 +809,8 @@ export const findings = pgTable(
     /** The package it is about; null for the whole result. */
     packageKey: text('package_key'),
     severity: text('severity').$type<FindingSeverity>().notNull(),
+    /** Its place in the report that raised it, so a report is written once. */
+    ordinal: integer('ordinal'),
     title: text('title').notNull(),
     body: text('body').notNull().default(''),
     status: text('status').$type<FindingStatus>().notNull().default('open'),
@@ -809,7 +818,11 @@ export const findings = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('findings_check_run').on(t.checkRunId), index('findings_task_status').on(t.taskId, t.status)]
+  (t) => [
+    uniqueIndex('findings_check_run').on(t.checkRunId),
+    uniqueIndex('findings_report_item').on(t.dispatchId, t.ordinal),
+    index('findings_task_status').on(t.taskId, t.status),
+  ]
 );
 
 export type Finding = typeof findings.$inferSelect;
@@ -1128,7 +1141,8 @@ export type HumanRequestKind =
   | 'engine_error'
   | 'plan_dispute'
   | 'package_blocked'
-  | 'workspace_recovery';
+  | 'workspace_recovery'
+  | 'fix_limit';
 
 export type HumanRequestStatus = 'open' | 'answered' | 'expired' | 'cancelled';
 

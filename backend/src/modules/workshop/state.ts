@@ -3,6 +3,7 @@ import type { Tx } from '../../db/client';
 import {
   candidates,
   dispatchReports,
+  findings,
   dispatches,
   humanRequests,
   plans,
@@ -71,7 +72,7 @@ async function worktreeState(tx: Tx, task: Task): Promise<WorktreeState> {
   return prepared.every((o) => o.status === 'done') ? 'ready' : 'preparing';
 }
 
-/** The pinned plan's packages in the order the plan lists them. */
+/** The pinned plan's packages in the order the plan lists them, then the fix packages by key. */
 async function packagesOf(tx: Tx, taskId: string, planRows: Plan[]): Promise<PackageView[]> {
   const rows = await tx.select().from(workPackages).where(eq(workPackages.taskId, taskId));
   if (rows.length === 0) return [];
@@ -79,9 +80,10 @@ async function packagesOf(tx: Tx, taskId: string, planRows: Plan[]): Promise<Pac
   const order = (content?.packages ?? []).map((p) => p.key);
   const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
   return rows
-    .sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key))
+    .sort((a, b) => a.cycle - b.cycle || rank(a.key) - rank(b.key) || a.key.localeCompare(b.key))
     .map((p) => ({
       key: p.key,
+      cycle: p.cycle,
       ownerAgentId: p.ownerAgentId,
       dependsOn: p.dependsOn,
       status: p.status,
@@ -100,7 +102,14 @@ async function packageOpsOf(
     .where(
       and(
         eq(platformOps.taskId, taskId),
-        inArray(platformOps.kind, [...PACKAGE_OP_KINDS, 'reset_to_before', 'reconcile_worktree', 'record_candidate', 'run_checks'])
+        inArray(platformOps.kind, [
+          ...PACKAGE_OP_KINDS,
+          'reset_to_before',
+          'reconcile_worktree',
+          'record_candidate',
+          'run_checks',
+          'checkout_candidate',
+        ])
       )
     );
   return {
@@ -280,6 +289,14 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
     opFailedAtMs: ops.failedAtMs,
     quarantines: await quarantinesOf(tx, task.id),
     candidate: await latestCandidate(tx, task.id),
+    findings: (await tx.select().from(findings).where(eq(findings.taskId, task.id))).map((f) => ({
+      id: f.id,
+      cycle: f.cycle,
+      source: f.source,
+      status: f.status,
+      authorAgentId: f.authorAgentId,
+      dispatchId: f.dispatchId,
+    })),
     baseCommit: snapshot?.baseCommit ?? null,
     integrationHead: await integrationHeadOf(tx, task),
     nowMs: Number(clock!.now_ms),

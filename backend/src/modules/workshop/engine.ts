@@ -1,6 +1,8 @@
 import type {
   CandidateStatus,
   DispatchPurpose,
+  FindingSource,
+  FindingStatus,
   PlanSource,
   DispatchStatus,
   HumanRequestKind,
@@ -70,6 +72,8 @@ export interface PlanView {
 /** A work package of the pinned plan. */
 export interface PackageView {
   key: string;
+  /** 0 for the plan's packages; the fix cycle for a fix package. */
+  cycle: number;
   /** Null once the owner's agent was deleted. */
   ownerAgentId: string | null;
   dependsOn: string[];
@@ -102,6 +106,61 @@ export interface QuarantineView {
 }
 
 export type RecoveryOpKind = 'reset_to_before' | 'reconcile_worktree';
+
+/** A finding about a candidate, as the engine needs it. */
+export interface FindingView {
+  id: string;
+  cycle: number;
+  source: FindingSource;
+  status: FindingStatus;
+  authorAgentId: string | null;
+  dispatchId: string | null;
+}
+
+/** Fix cycles before a person is asked whether to go on. */
+export const MAX_FIX_CYCLES = 3;
+
+/** Phases whose members read the candidate in their own worktree. */
+const CANDIDATE_PHASES: readonly WorkshopPhase[] = ['verify', 'triage', 'sign_off'];
+
+export function checkoutCandidateKey(candidateId: string, agentId: string): string {
+  return `checkout_candidate:${candidateId}:${agentId}`;
+}
+
+export function fixLimitKey(cycle: number): string {
+  return `fix_limit:${cycle}`;
+}
+
+/**
+ * Who reviews which of the plan's packages: each package goes to the next
+ * member after its owner in roster order who is still taking part, never to
+ * its owner. A package whose owner is gone goes to the first member left.
+ */
+export function assignReviews(
+  members: MemberView[],
+  packages: Pick<PackageView, 'key' | 'ownerAgentId' | 'status' | 'cycle'>[]
+): Map<string, string[]> {
+  const active = members.filter((m) => !m.skipped).map((m) => m.agentId);
+  const roster = members.map((m) => m.agentId);
+  const out = new Map<string, string[]>(active.map((id) => [id, []]));
+  if (active.length < 2) return out;
+  for (const p of packages) {
+    if (p.cycle !== 0 || p.status === 'skipped') continue;
+    const at = p.ownerAgentId ? roster.indexOf(p.ownerAgentId) : -1;
+    let reviewer = active[0]!;
+    if (at >= 0) {
+      for (let step = 1; step <= roster.length; step += 1) {
+        const next = roster[(at + step) % roster.length]!;
+        if (next !== p.ownerAgentId && active.includes(next)) {
+          reviewer = next;
+          break;
+        }
+      }
+    }
+    out.get(reviewer)!.push(p.key);
+  }
+  return out;
+}
 
 /** The latest candidate recorded for the task. */
 export interface CandidateView {
@@ -164,6 +223,7 @@ export interface WorkshopState {
   quarantines: QuarantineView[];
   /** The latest candidate; null before the first is recorded. */
   candidate: CandidateView | null;
+  findings: FindingView[];
   /** The frozen base commit; null without a repository. */
   baseCommit: string | null;
   /** The integration worktree's head as last recorded; null without a repository. */
@@ -224,6 +284,11 @@ export type Action =
   | { type: 'retry_op'; opKey: string }
   | { type: 'recover_worktree'; kind: RecoveryOpKind; workspaceId: string; runId: string; opKey: string }
   | { type: 'check_op'; kind: CheckOpKind; opKey: string; candidateId?: string }
+  | { type: 'checkout_candidate'; agentId: string; candidateId: string; opKey: string }
+  | { type: 'record_findings'; dispatchIds: string[] }
+  | { type: 'apply_triage'; dispatchId: string }
+  | { type: 'plan_fixes'; cycle: number }
+  | { type: 'close_fixes'; cycle: number }
   | { type: 'reassign_package'; packageKey: string; agentId: string }
   | { type: 'skip_package'; packageKey: string }
   | { type: 'transition'; from: WorkshopPhase | null; to: WorkshopPhase; cycle: number; round: number; cause: Record<string, unknown> }
@@ -280,12 +345,12 @@ export function decide(state: WorkshopState, settings: EngineSettings): Action[]
   const recovery = decideQuarantines(state);
   if (recovery.stop) return [recovery.stop];
   if (state.phase === 'check') return [...recovery.actions, ...decideCheck(state)];
-  // TODO(workshop): schedule fix packages (W6.2).
-  if (state.phase === 'fix') return recovery.actions;
   const spec = agentPhase(state.phase);
   // Platform phases (approval, merge) arrive with their steps.
   if (!spec) return recovery.actions;
-  if (state.phase === 'build') return [...recovery.actions, ...decideBuild(state, spec, settings, recovery.held)];
+  if (state.phase === 'build' || state.phase === 'fix') {
+    return [...recovery.actions, ...decideBuild(state, spec, settings, recovery.held)];
+  }
   return [...recovery.actions, ...decideAgentPhase(state, spec, settings)];
 }
 
@@ -340,7 +405,7 @@ function decideQuarantines(state: WorkshopState): { actions: Action[]; held: Set
  */
 function decideCheck(state: WorkshopState): Action[] {
   const nextPhase = state.playbook === 'solo' ? 'approval' : 'verify';
-  if (!state.hasRepository) return [transition(state, nextPhase, 0, { settled: 'check', checks: 'none' })];
+  if (!state.hasRepository) return [transition(state, nextPhase, nextRound(state), { settled: 'check', checks: 'none' })];
   const c = state.candidate;
   const current = c && c.status !== 'void' && c.cycle === state.cycle && c.round >= state.round ? c : null;
   if (!current) {
@@ -351,10 +416,10 @@ function decideCheck(state: WorkshopState): Action[] {
     const opKey = runChecksKey(current.id);
     return state.packageOps[opKey] ? [] : [{ type: 'check_op', kind: 'run_checks', opKey, candidateId: current.id }];
   }
-  if (current.status === 'passed') return [transition(state, nextPhase, 0, { settled: 'check', candidate: current.version })];
-  return [
-    { type: 'transition', from: 'check', to: 'fix', cycle: state.cycle + 1, round: 0, cause: { settled: 'check', candidate: current.version, checks: 'failed' } },
-  ];
+  if (current.status === 'passed') {
+    return [transition(state, nextPhase, nextRound(state), { settled: 'check', candidate: current.version })];
+  }
+  return toFix(state, { settled: 'check', candidate: current.version, checks: 'failed' });
 }
 
 /** Dispatches whose work a person discarded from a quarantined worktree: reported, but to be done again. */
@@ -380,6 +445,7 @@ function decideBrief(state: WorkshopState): Action[] {
 
 function participantsOf(state: WorkshopState, spec: AgentPhaseSpec): string[] {
   const active = state.members.filter((m) => !m.skipped).map((m) => m.agentId);
+  if (state.phase === 'verify') return verifiers(state, active);
   switch (spec.participants) {
     case 'lead':
       return [state.leadAgentId];
@@ -389,6 +455,19 @@ function participantsOf(state: WorkshopState, spec: AgentPhaseSpec): string[] {
     case 'signers':
       return active;
   }
+}
+
+/**
+ * Who verifies a candidate: every member taking part, the first time the
+ * result is reviewed; after a fix, only the members whose findings it fixed.
+ */
+function verifiers(state: WorkshopState, active: string[]): string[] {
+  const reviewedBefore = state.dispatches.some((d) => d.purpose === 'verify' && d.status === 'reported' && d.cycle < state.cycle);
+  if (!reviewedBefore) return active;
+  const authors = new Set(
+    state.findings.filter((f) => f.cycle === state.cycle - 1 && f.status === 'fixed' && f.source !== 'check').map((f) => f.authorAgentId)
+  );
+  return active.filter((id) => authors.has(id));
 }
 
 /** A participant's latest dispatch in the current phase instance, for one package in Build. */
@@ -432,8 +511,17 @@ function decideAgentPhase(state: WorkshopState, spec: AgentPhaseSpec, settings: 
   let allSettled = true;
   let leadGaveUp = false;
 
+  const candidate = CANDIDATE_PHASES.includes(phase) && state.hasRepository ? state.candidate : null;
+  /** A member reading the candidate first has their worktree put on it. */
+  const atCandidate = (agentId: string) => {
+    if (!candidate) return true;
+    const opKey = checkoutCandidateKey(candidate.id, agentId);
+    const status = state.packageOps[opKey];
+    if (!status) actions.push({ type: 'checkout_candidate', agentId, candidateId: candidate.id, opKey });
+    return status === 'done';
+  };
   const dispatchAt = (agentId: string, round: number) => {
-    if (unfinished >= state.parallelism) return;
+    if (unfinished >= state.parallelism || !atCandidate(agentId)) return;
     unfinished += 1;
     actions.push({
       type: 'dispatch',
@@ -532,10 +620,75 @@ function exitAgentPhase(
       return exitPlan(state, spec, leadGaveUp);
     case 'plan_review':
       return exitPlanReview(state, spec);
+    case 'verify':
+      return exitVerify(state, spec);
+    case 'triage':
+      return exitTriage(state, spec);
     default:
-      // Exits from build onward arrive with their steps.
+      // Exits from sign-off onward arrive with their steps.
       return [];
   }
+}
+
+/** The reported dispatches of the phase instance whose findings are not all written yet. */
+function unrecorded(state: WorkshopState, spec: AgentPhaseSpec): string[] {
+  return participantsOf(state, spec).flatMap((agentId) => {
+    const slot = slotOf(state, spec, agentId);
+    if (slot?.status !== 'reported') return [];
+    const raised = Array.isArray(slot.report?.findings) ? slot.report.findings.length : 0;
+    const written = state.findings.filter((f) => f.dispatchId === slot.id).length;
+    return raised > written ? [slot.id] : [];
+  });
+}
+
+/** Verify writes what the members found, then has the lead triage it, or goes to Sign-off when nothing is open. */
+function exitVerify(state: WorkshopState, spec: AgentPhaseSpec): Action[] {
+  const pending = unrecorded(state, spec);
+  if (pending.length > 0) return [{ type: 'record_findings', dispatchIds: pending }];
+  const open = state.findings.filter((f) => f.status === 'open').length;
+  if (open > 0) return [transition(state, 'triage', nextRound(state), { settled: 'verify', open })];
+  return [transition(state, 'sign_off', nextRound(state), { settled: 'verify', open: 0 })];
+}
+
+/** Triage applies the lead's decisions, then sends what was accepted to Fix, or the candidate to Sign-off. */
+function exitTriage(state: WorkshopState, spec: AgentPhaseSpec): Action[] {
+  const slot = slotOf(state, spec, state.leadAgentId);
+  if (slot?.status === 'reported' && state.findings.some((f) => f.status === 'open')) {
+    return [{ type: 'apply_triage', dispatchId: slot.id }];
+  }
+  const accepted = state.findings.filter((f) => f.status === 'accepted').length;
+  if (accepted > 0) return toFix(state, { settled: 'triage', accepted });
+  return [transition(state, 'sign_off', nextRound(state), { settled: 'triage', accepted: 0 })];
+}
+
+/**
+ * Accepted findings go to Fix in the next cycle. Past the last fix cycle a
+ * person decides: another round, Sign-off with the known issues, or stop.
+ */
+function toFix(state: WorkshopState, cause: Record<string, unknown>): Action[] {
+  const fix = (): Action => ({ type: 'transition', from: state.phase, to: 'fix', cycle: state.cycle + 1, round: 0, cause });
+  if (state.cycle + 1 <= MAX_FIX_CYCLES) return [fix()];
+  const key = fixLimitKey(state.cycle);
+  const request = requestFor(state, key);
+  if (!request) {
+    const accepted = state.findings.filter((f) => f.status === 'accepted').length;
+    return [
+      {
+        type: 'open_request',
+        kind: 'fix_limit',
+        dedupeKey: key,
+        payload: { cycle: state.cycle, accepted },
+        choices: ['another_round', 'sign_off', 'stop'],
+      },
+    ];
+  }
+  if (request.status !== 'answered') return [];
+  const choice = choiceOf(request);
+  if (choice === 'another_round') return [fix()];
+  if (choice === 'sign_off') {
+    return [transition(state, 'sign_off', nextRound(state), { ...cause, fixLimit: request.id, knownIssues: true })];
+  }
+  return choice === 'stop' ? [{ type: 'stop', reason: 'Stopped at the fix limit' }] : [];
 }
 
 /**
@@ -673,17 +826,25 @@ function pinAndBuild(state: WorkshopState, plan: PlanView, cause: Record<string,
  * skipped.
  */
 function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: EngineSettings, held: Set<string> = new Set()): Action[] {
+  const fixing = state.phase === 'fix';
+  const packages = state.packages.filter((p) => p.cycle === state.cycle);
+  if (fixing && packages.length === 0) {
+    // Fix packages come from the accepted findings; with none left there is nothing to fix.
+    if (state.findings.some((f) => f.status === 'accepted')) return [{ type: 'plan_fixes', cycle: state.cycle }];
+    return [{ type: 'close_fixes', cycle: state.cycle }, transition(state, 'check', nextRound(state), { settled: 'fix', packages: 0 })];
+  }
   // A pinned plan always has packages; with none there is nothing to schedule.
-  if (state.packages.length === 0) return [];
+  if (packages.length === 0) return [];
+  const purposeOfBuild: 'build' | 'fix' = fixing ? 'fix' : 'build';
   const actions: Action[] = [];
   const onRepository = state.hasRepository;
   let unfinished = state.dispatches.filter((d) => UNFINISHED.includes(d.status)).length;
-  const byKey = new Map(state.packages.map((p) => [p.key, p]));
+  const byKey = new Map(packages.map((p) => [p.key, p]));
   const opOf = (kind: PackageOpKind, p: PackageView) => state.packageOps[packageOpKey(kind, state.cycle, p)];
   const inFlight = (status: PlatformOpStatus | undefined) => status === 'wanted' || status === 'running';
   const isIn = (p: PackageView) => {
     if (onRepository) return p.status === 'integrated';
-    const latest = buildWork(state, p).latest;
+    const latest = buildWork(state, p, purposeOfBuild).latest;
     return latest?.status === 'reported' && !isBlockedReport(latest);
   };
   const settled = (p: PackageView) => p.status === 'skipped' || isIn(p);
@@ -697,11 +858,11 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
         p.status === 'resolving' ||
         (p.status === 'pending' && opOf('branch_package', p) !== undefined) ||
         (p.status === 'conflicted' && opOf('begin_resolve', p) !== undefined)
-      : buildWork(state, p).latest !== undefined && !settled(p));
-  const busy = new Set<string | null>([...held, ...state.packages.filter(holdsOwner).map((p) => p.ownerAgentId)]);
+      : buildWork(state, p, purposeOfBuild).latest !== undefined && !settled(p));
+  const busy = new Set<string | null>([...held, ...packages.filter(holdsOwner).map((p) => p.ownerAgentId)]);
   // A conflict waiting for its owner's worktree goes before that owner's next package.
   const owed = new Set(
-    state.packages.filter((p) => p.status === 'conflicted' && opOf('begin_resolve', p) === undefined).map((p) => p.ownerAgentId)
+    packages.filter((p) => p.status === 'conflicted' && opOf('begin_resolve', p) === undefined).map((p) => p.ownerAgentId)
   );
   /** A skipped dependency is passed over only once a person said to go ahead without it. */
   const waived = (p: PackageView) => {
@@ -717,12 +878,12 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
       return dep !== undefined && (isIn(dep) || dep.status === 'skipped');
     });
 
-  const dispatchAt = (p: PackageView, purpose: 'build' | 'resolve', round: number) => {
+  const dispatchAt = (p: PackageView, purpose: 'build' | 'fix' | 'resolve', round: number) => {
     if (unfinished >= state.parallelism) return;
     unfinished += 1;
     actions.push({
       type: 'dispatch',
-      phase: 'build',
+      phase: state.phase!,
       purpose,
       agentId: p.ownerAgentId!,
       packageKey: p.key,
@@ -782,7 +943,13 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
    * Carries a package's dispatch through: dispatch, wait, ask once more after
    * no report, then ask a person. Returns the stop a person asked for.
    */
-  const follow = (p: PackageView, owner: string, purpose: 'build' | 'resolve', work: PackageWork, onReported: () => void): Action | null => {
+  const follow = (
+    p: PackageView,
+    owner: string,
+    purpose: 'build' | 'fix' | 'resolve',
+    work: PackageWork,
+    onReported: () => void
+  ): Action | null => {
     const s = work.latest;
     if (!s) {
       dispatchAt(p, purpose, work.firstRound);
@@ -813,7 +980,7 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
     );
   };
 
-  for (const p of state.packages) {
+  for (const p of packages) {
     if (settled(p)) continue;
     const owner = p.ownerAgentId;
 
@@ -849,7 +1016,7 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
       continue;
     }
 
-    const notStarted = onRepository ? p.status === 'pending' && !opOf('branch_package', p) : !buildWork(state, p).latest;
+    const notStarted = onRepository ? p.status === 'pending' && !opOf('branch_package', p) : !buildWork(state, p, purposeOfBuild).latest;
     const skippedDeps = p.dependsOn.filter((key) => byKey.get(key)?.status === 'skipped');
     if (notStarted && skippedDeps.length > 0 && !waived(p)) {
       const stop = blocked(
@@ -885,21 +1052,28 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
       continue;
     }
 
-    const work = buildWork(state, p);
+    const work = buildWork(state, p, purposeOfBuild);
     if (!work.latest && !onRepository) {
       if (!canStart(p)) continue;
       busy.add(owner);
     }
-    const stop = follow(p, owner!, 'build', work, () => {
+    const stop = follow(p, owner!, purposeOfBuild, work, () => {
       if (onRepository && !opOf('checkpoint', p)) packageOp('checkpoint', p);
     });
     if (stop) return [stop];
   }
 
-  if (state.packages.every(settled)) {
-    const skipped = state.packages.filter((p) => p.status === 'skipped').length;
-    if (skipped === state.packages.length) return [...actions, { type: 'stop', reason: 'Every package was skipped' }];
-    actions.push(transition(state, 'check', 0, { settled: 'build', packages: state.packages.length, skipped }));
+  if (packages.every(settled)) {
+    const skipped = packages.filter((p) => p.status === 'skipped').length;
+    if (fixing) {
+      // A skipped fix package's findings are rejected with it; the rest are fixed.
+      actions.push({ type: 'close_fixes', cycle: state.cycle });
+      actions.push(transition(state, 'check', nextRound(state), { settled: 'fix', packages: packages.length, skipped }));
+    } else if (skipped === packages.length) {
+      return [...actions, { type: 'stop', reason: 'Every package was skipped' }];
+    } else {
+      actions.push(transition(state, 'check', 0, { settled: 'build', packages: packages.length, skipped }));
+    }
   }
   return actions;
 }
@@ -920,9 +1094,9 @@ interface PackageWork {
  * latest build is the current owner's only while they hold the package: a
  * package reassigned starts its new owner on the next round.
  */
-function buildWork(state: WorkshopState, p: PackageView): PackageWork {
+function buildWork(state: WorkshopState, p: PackageView, purpose: 'build' | 'fix'): PackageWork {
   const all = state.dispatches
-    .filter((d) => d.purpose === 'build' && d.packageKey === p.key && d.cycle === state.cycle)
+    .filter((d) => d.purpose === purpose && d.packageKey === p.key && d.cycle === state.cycle)
     .sort((a, b) => a.round - b.round);
   const last = all.at(-1);
   return {
@@ -961,9 +1135,13 @@ function resolveWork(state: WorkshopState, p: PackageView): PackageWork {
   };
 }
 
-/** A package without dependencies starts from the base; one with dependencies from the integration head they were merged into. */
+/**
+ * A package without dependencies starts from the base; one with dependencies
+ * from the integration head they were merged into; a fix package from the
+ * integration head it fixes.
+ */
 function startOf(state: WorkshopState, p: PackageView): string {
-  const start = p.dependsOn.length === 0 ? state.baseCommit : state.integrationHead;
+  const start = p.dependsOn.length === 0 && p.cycle === 0 ? state.baseCommit : state.integrationHead;
   if (!start) throw new Error(`Package "${p.key}" has no commit to start from`);
   return start;
 }
