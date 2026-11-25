@@ -56,7 +56,7 @@ export function describeTool(tool: ControlPlaneTool, workshop: boolean): string 
         : 'You are stuck and need a human decision. Posts the question to the timeline and marks the task blocked.';
     case 'submit_result':
       return workshop
-        ? 'You finished your part. Records your work report for this phase and posts it to the timeline.'
+        ? 'You finished your part. Records your work report for this phase and posts it to the timeline. If you cannot finish your package, set `outcome` to blocked and say why in `summary`; a person decides how it goes on.'
         : 'You finished the work. Posts your result summary to the timeline and hands the task to review.';
     case 'submit_exploration':
       return [

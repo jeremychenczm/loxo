@@ -402,12 +402,29 @@ async function assertResolved(ctx: RunToolContext, dispatch: Dispatch): Promise<
   }
 }
 
-export async function submitResult(ctx: RunToolContext, summary: string): Promise<StatusResult> {
+export type ResultOutcome = 'done' | 'blocked';
+
+/**
+ * Posts the result. A workshop member building a package may instead report
+ * it blocked, with the reason as the summary: a person then decides how the
+ * package goes on.
+ */
+export async function submitResult(ctx: RunToolContext, summary: string, outcome: ResultOutcome = 'done'): Promise<StatusResult> {
   if (!summary.trim()) throw badRequest('invalid_input', 'Result summary is required');
-  if (ctx.run.dispatchId) await assertResolved(ctx, await assertReportTool(ctx.run.dispatchId, 'submit_result'));
-  return controlPlaneWrite(ctx, 'submit_result', { summary }, async (tx, queued) => {
-    await postAsAgent(ctx, summary, tx);
-    if (ctx.run.dispatchId) await insertDispatchReport(tx, ctx, 'submit_result', { summary });
+  if (outcome !== 'done' && outcome !== 'blocked') throw badRequest('invalid_input', 'outcome is done or blocked');
+  if (ctx.run.dispatchId) {
+    const dispatch = await assertReportTool(ctx.run.dispatchId, 'submit_result');
+    if (outcome === 'blocked' && !dispatch.packageKey) {
+      throw badRequest('invalid_input', 'Only work on a package can be reported blocked');
+    }
+    if (outcome === 'done') await assertResolved(ctx, dispatch);
+  } else if (outcome === 'blocked') {
+    throw badRequest('invalid_input', 'Only work on a package can be reported blocked; use ask_blocker');
+  }
+  const report = outcome === 'blocked' ? { summary, outcome } : { summary };
+  return controlPlaneWrite(ctx, 'submit_result', report, async (tx, queued) => {
+    await postAsAgent(ctx, outcome === 'blocked' ? `Blocked: ${summary}` : summary, tx);
+    if (ctx.run.dispatchId) await insertDispatchReport(tx, ctx, 'submit_result', report);
     if (isWorkshop(ctx.task)) return { status: (await freshTask(ctx, tx)).status };
     return { status: (await advanceTo(ctx, 'in_review', tx, queued)).status };
   });
@@ -570,9 +587,14 @@ const TOOL_DEFS: Record<
     },
   },
   submit_result: {
-    parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] },
+    parameters: {
+      type: 'object',
+      properties: { summary: { type: 'string' }, outcome: { type: 'string', enum: ['done', 'blocked'] } },
+      required: ['summary'],
+    },
     execute: async (ctx, args) => {
-      const task = await submitResult(ctx, requireString(args, 'summary'));
+      const outcome = args.outcome === undefined ? 'done' : (args.outcome as ResultOutcome);
+      const task = await submitResult(ctx, requireString(args, 'summary'), outcome);
       return JSON.stringify({ status: task.status });
     },
   },

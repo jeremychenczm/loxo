@@ -40,7 +40,8 @@ export interface WorktreeObservation {
 /** What a package operation established, applied to the work package row when its run settles. */
 export interface PackageObservation {
   key: string;
-  status: WorkPackageStatus;
+  /** Left as it is when omitted. */
+  status?: WorkPackageStatus;
   branch?: string;
   startCommit?: string;
   headCommit?: string;
@@ -146,13 +147,18 @@ async function packageOf(op: PlatformOp): Promise<WorkPackage> {
   return pkg;
 }
 
-/** Creates the package branch at the start the engine chose and checks it out in the owner's worktree. */
+/**
+ * Creates the package branch and checks it out in the owner's worktree. A
+ * fresh package branches at the start the engine chose; a reassigned one
+ * branches at `fromCommit`, its previous branch head, and keeps its start.
+ */
 const branchPackage: PlatformOpHandler = async (op) => {
   const { workspace } = await worktreeOf(op);
   const pkg = await packageOf(op);
   const branch = String(op.args.branch);
   const startCommit = String(op.args.startCommit);
-  const { head } = await localGitDriver.checkoutPackageBranch({ worktreePath: workspace.worktreePath, branch, startCommit });
+  const from = typeof op.args.fromCommit === 'string' ? op.args.fromCommit : startCommit;
+  const { head } = await localGitDriver.checkoutPackageBranch({ worktreePath: workspace.worktreePath, branch, startCommit: from });
   const worktree: WorktreeObservation = { id: workspace.id, status: 'ready', headCommit: head, currentBranch: branch, lastError: null };
   const observed: PackageObservation = { key: pkg.key, status: 'branched', branch, startCommit };
   return { worktree, package: observed };
@@ -262,6 +268,32 @@ const finishResolve: PlatformOpHandler = async (op) => {
   return { worktree, package: observed };
 };
 
+/**
+ * Sets a package's work aside in its owner's worktree before the package
+ * moves on without them (reassigned or skipped): a resolve under way is
+ * abandoned, and uncommitted work is committed to the branch as work in
+ * progress, so nothing is lost and the worktree is clean for the owner's next
+ * package. The package keeps its status; the engine moves it on.
+ */
+const parkPackage: PlatformOpHandler = async (op) => {
+  const { workspace } = await worktreeOf(op);
+  const pkg = await packageOf(op);
+  if (!pkg.branch) throw new Error(`Package "${pkg.key}" has no branch yet`);
+  const author = typeof op.args.author === 'string' && op.args.author ? op.args.author : 'A member';
+  const parked = await localGitDriver.parkPackage({
+    worktreePath: workspace.worktreePath,
+    branch: pkg.branch,
+    message: `Work in progress on package ${pkg.key}: ${pkg.title}`,
+    author: { name: `${author} via Loxo`, email: PLATFORM_IDENTITY.email },
+    committer: PLATFORM_IDENTITY,
+  });
+  const observed: PackageObservation = { key: pkg.key, headCommit: parked.head };
+  const result = { package: observed, aborted: parked.aborted, commit: parked.commit };
+  if (!parked.onBranch) return result;
+  const worktree: WorktreeObservation = { id: workspace.id, status: 'ready', headCommit: parked.head, lastError: null };
+  return { ...result, worktree };
+};
+
 export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> = {
   prepare_worktree: prepareWorktree,
   branch_package: branchPackage,
@@ -269,6 +301,7 @@ export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> 
   integrate,
   begin_resolve: beginResolve,
   finish_resolve: finishResolve,
+  park_package: parkPackage,
   reset_to_before: resetToBefore,
   reconcile_worktree: reconcileWorktree,
   cleanup,

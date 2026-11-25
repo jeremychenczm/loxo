@@ -98,11 +98,14 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
         );
         break;
       case 'submit_result':
-        server.registerTool(tool, { description, inputSchema: { summary: z.string().min(1).max(20000) } }, async ({ summary }) =>
-          guarded(async () => {
-            const task = await submitResult(ctx, summary);
-            return text({ status: task.status });
-          })
+        server.registerTool(
+          tool,
+          { description, inputSchema: { summary: z.string().min(1).max(20000), outcome: z.enum(['done', 'blocked']).optional() } },
+          async ({ summary, outcome }) =>
+            guarded(async () => {
+              const task = await submitResult(ctx, summary, outcome);
+              return text({ status: task.status });
+            })
         );
         break;
       case 'submit_exploration':

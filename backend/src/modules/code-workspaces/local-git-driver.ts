@@ -765,6 +765,36 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     });
   }
 
+  /**
+   * Sets a package's work aside so the worktree is clean for whatever comes
+   * next: an unfinished merge is aborted (the branch head holds everything
+   * committed), and uncommitted changes on the package branch are committed
+   * as work in progress. A worktree left on some other branch is not touched.
+   * Redone, there is nothing left to abort or commit. Returns the branch head.
+   */
+  async parkPackage(input: {
+    worktreePath: string;
+    branch: string;
+    message: string;
+    author: GitIdentity;
+    committer: GitIdentity;
+  }): Promise<{ head: string; aborted: boolean; commit: string | null; onBranch: boolean }> {
+    const cwd = input.worktreePath;
+    const branch = assertSafeRefName(input.branch);
+    let aborted = false;
+    if ((await tryGit(cwd, ['rev-parse', '--quiet', '--verify', 'MERGE_HEAD'])) !== null) {
+      await runGit(cwd, ['merge', '--abort']);
+      aborted = true;
+    }
+    const current = await tryGit(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+    const onBranch = current !== null && line(current) === branch;
+    let commit: string | null = null;
+    if (onBranch) {
+      ({ commit } = await this.commitAs({ worktreePath: cwd, message: input.message, author: input.author, committer: input.committer }));
+    }
+    return { head: line(await runGit(cwd, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])), aborted, commit, onBranch };
+  }
+
   /** The installed git version, or null when git cannot be run. */
   async gitVersion(): Promise<[number, number, number] | null> {
     const out = await tryGit(process.cwd(), ['--version']);

@@ -289,7 +289,7 @@ async function applyPackageObservation(tx: Tx, taskId: string, observed: Package
   await tx
     .update(workPackages)
     .set({
-      status: observed.status,
+      ...(observed.status !== undefined ? { status: observed.status } : {}),
       ...(observed.branch !== undefined ? { branch: observed.branch } : {}),
       ...(observed.startCommit !== undefined ? { startCommit: observed.startCommit } : {}),
       ...(observed.headCommit !== undefined ? { headCommit: observed.headCommit } : {}),

@@ -43,7 +43,7 @@ async function setUp(keys: string[]) {
     .set(auth())
     .send({ title: `Packages ${++counter}`, playbook: 'build', repositoryId });
   const [task] = await db.select().from(tasks).where(eq(tasks.id, created.body.task.id));
-  const worktree = async (kind: 'integration' | 'member', branch: string | null): Promise<Workspace> => {
+  const worktree = async (kind: 'integration' | 'member', branch: string | null, leaf: string = kind): Promise<Workspace> => {
     const [row] = await db
       .insert(workspaces)
       .values({
@@ -51,7 +51,7 @@ async function setUp(keys: string[]) {
         taskId: task!.id,
         repositoryId,
         kind,
-        worktreePath: path.join(sandbox, 'worktrees', `${task!.number}-${kind}`),
+        worktreePath: path.join(sandbox, 'worktrees', `${task!.number}-${leaf}`),
         branchName: branch,
         currentBranch: branch,
         baseRef: 'main',
@@ -73,7 +73,7 @@ async function setUp(keys: string[]) {
   for (const key of keys) {
     await db.insert(workPackages).values({ taskId: task!.id, planId: plan!.id, key, title: `Package ${key}`, area: key });
   }
-  return { task: task!, integration, member };
+  return { task: task!, integration, member, worktree };
 }
 
 async function op(taskId: string, workspaceId: string, kind: string, opKey: string, args: Record<string, unknown> = {}) {
@@ -371,5 +371,79 @@ describe('package operations', () => {
     expect(await git(cwd, 'rev-parse', 'HEAD')).toBe(commit);
     expect(await mergeHead(cwd)).toBeNull();
     expect(await git(cwd, 'status', '--porcelain')).toBe('');
+  });
+
+  it('sets a package aside: work in progress committed on its branch, a redo finds nothing left', { timeout: T }, async () => {
+    const setup = await setUp(['api']);
+    const branch = packageBranchName(setup.task.number, 'api');
+    await settled(setup.task.id, setup.member.id, 'branch_package', 'branch:api', { packageKey: 'api', branch, startCommit: base });
+    const cwd = setup.member.worktreePath;
+    writeApp(setup.member, 'half done\n');
+    fs.writeFileSync(path.join(cwd, 'notes.txt'), 'new file\n');
+
+    const parked = await settled(setup.task.id, setup.member.id, 'park_package', 'park:api', { packageKey: 'api', author: 'Ada' });
+    expect(parked.status).toBe('done');
+    const head = await git(cwd, 'rev-parse', 'HEAD');
+    expect(await git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+    expect(await git(cwd, 'rev-parse', 'HEAD^')).toBe(base);
+    expect(await git(cwd, 'log', '-1', '--format=%an | %cn | %s')).toBe('Ada via Loxo | Loxo | Work in progress on package api: Package api');
+    expect(await git(cwd, 'show', 'HEAD:notes.txt')).toBe('new file');
+    expect(await git(cwd, 'status', '--porcelain')).toBe('');
+    // The package keeps its status; only its head moves.
+    expect(await pkgRow(setup.task.id, 'api')).toMatchObject({ status: 'branched', headCommit: head });
+    expect(await wsRow(setup.member.id)).toMatchObject({ status: 'ready', headCommit: head });
+
+    expect(await BUILT_IN_PLATFORM_OPS.park_package!(parked, ctx)).toMatchObject({ commit: null, aborted: false, package: { headCommit: head } });
+    expect(await git(cwd, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('sets aside a resolve under way by abandoning its merge, and leaves a worktree off its branch alone', { timeout: T }, async () => {
+    const setup = await setUp(['api', 'clash']);
+    const { clashHead } = await conflicted(setup);
+    await settled(setup.task.id, setup.member.id, 'begin_resolve', 'begin:clash', { packageKey: 'clash' });
+    const cwd = setup.member.worktreePath;
+    writeApp(setup.member, 'partly resolved\n');
+
+    const parked = await settled(setup.task.id, setup.member.id, 'park_package', 'park:clash', { packageKey: 'clash', author: 'Ada' });
+    expect(parked.result).toMatchObject({ aborted: true, commit: null, package: { headCommit: clashHead } });
+    expect(await mergeHead(cwd)).toBeNull();
+    expect(await git(cwd, 'rev-parse', 'HEAD')).toBe(clashHead);
+    expect(await git(cwd, 'status', '--porcelain')).toBe('');
+    expect((await pkgRow(setup.task.id, 'clash')).status).toBe('resolving');
+
+    // A member who left the branch: nothing of theirs is committed or thrown away.
+    await git(cwd, 'checkout', '-q', '--detach', base);
+    fs.writeFileSync(path.join(cwd, 'stray.txt'), 'elsewhere\n');
+    const result = await BUILT_IN_PLATFORM_OPS.park_package!(parked, ctx);
+    expect(result).toMatchObject({ commit: null, package: { headCommit: clashHead } });
+    expect(result.worktree).toBeUndefined();
+    expect(await git(cwd, 'status', '--porcelain')).toBe('?? stray.txt');
+  });
+
+  it('branches a reassigned package from its previous head in the new owner worktree, keeping where it started', { timeout: T }, async () => {
+    const setup = await setUp(['api']);
+    await built(setup, 'api', 'two\n');
+    const previous = (await pkgRow(setup.task.id, 'api')).headCommit!;
+    const other = await setup.worktree('member', null, 'member-2');
+    await db
+      .update(workPackages)
+      .set({ attempt: 1, status: 'pending' })
+      .where(and(eq(workPackages.taskId, setup.task.id), eq(workPackages.key, 'api')));
+
+    const branch = packageBranchName(setup.task.number, 'api', 1);
+    expect(branch).toMatch(/\/p\/api-r1$/);
+    const args = { packageKey: 'api', branch, startCommit: base, fromCommit: previous };
+    const done = await settled(setup.task.id, other.id, 'branch_package', 'branch:api:r', args);
+    expect(done.status).toBe('done');
+    expect(await git(other.worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+    expect(await git(other.worktreePath, 'rev-parse', 'HEAD')).toBe(previous);
+    expect(readApp(other)).toBe('two\n');
+    expect(await pkgRow(setup.task.id, 'api')).toMatchObject({ status: 'branched', branch, startCommit: base });
+
+    // The new owner's work builds on the previous owner's, and grew from the package start.
+    writeApp(other, 'two, finished\n');
+    await settled(setup.task.id, other.id, 'checkpoint', 'checkpoint:api:r', { packageKey: 'api', author: 'Bea' });
+    expect(await git(other.worktreePath, 'rev-parse', 'HEAD^')).toBe(previous);
+    expect((await pkgRow(setup.task.id, 'api')).status).toBe('built');
   });
 });
