@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Executor } from '../../db/client';
-import { dispatchReports, dispatches, humanRequests, plans, workPackages, type Dispatch, type PlanSource } from '../../db/schema';
+import { dispatchReports, dispatches, humanRequests, plans, workPackages, type Dispatch, type PlanSource, type WorkPackage } from '../../db/schema';
 import { conflictOf, mergedBefore } from './conflicts';
-import { questionsKey } from './engine';
+import { questionsKey, REASSIGN_PREFIX } from './engine';
 import type { ExplorationReport, PlanReport, PlanReviewReport } from './reports';
 
 /** A plan as members read it: owners by name. */
@@ -21,9 +21,21 @@ export interface PackageMaterial {
   title: string;
   area: string;
   dependsOn: string[];
+  /** Dependencies a person skipped, saying to go ahead without them. */
+  skippedDependencies: string[];
   acceptance: string[];
   /** The branch the owner's worktree is on; null without a repository. */
   branch: string | null;
+  /** What a person last decided about the package after it could not go on; null if nothing was. */
+  decision: PackageDecision | null;
+}
+
+export interface PackageDecision {
+  /** The member it was reassigned from, when it was. */
+  reassignedFrom: string | null;
+  /** What its owner gave as the reason, when they reported it blocked. */
+  blockedReason: string | null;
+  note: string | null;
 }
 
 /** The conflict a resolve is for: the files in conflict, the integration head merged in, and what that head already has. */
@@ -78,6 +90,12 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
       if (!own) return {};
       const [pinned] = await ex.select().from(plans).where(eq(plans.id, own.planId));
       const conflict = dispatch.purpose === 'resolve' ? await conflictOf(own, ex) : null;
+      const skipped = own.dependsOn.length
+        ? await ex
+            .select({ key: workPackages.key })
+            .from(workPackages)
+            .where(and(eq(workPackages.taskId, dispatch.taskId), eq(workPackages.status, 'skipped')))
+        : [];
       return {
         ...(pinned ? { plan: planMaterial(pinned, nameOf) } : {}),
         package: {
@@ -85,8 +103,10 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
           title: own.title,
           area: own.area,
           dependsOn: own.dependsOn,
+          skippedDependencies: own.dependsOn.filter((key) => skipped.some((s) => s.key === key)),
           acceptance: own.acceptance,
           branch: own.branch,
+          decision: await lastDecision(own, nameOf, ex),
         },
         ...(conflict
           ? {
@@ -107,6 +127,31 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
     default:
       return {};
   }
+}
+
+/** The latest answer a person gave about the package, as its owner needs to know it. */
+async function lastDecision(pkg: WorkPackage, nameOf: NameOf, ex: Executor): Promise<PackageDecision | null> {
+  const [request] = await ex
+    .select()
+    .from(humanRequests)
+    .where(
+      and(
+        eq(humanRequests.taskId, pkg.taskId),
+        eq(humanRequests.kind, 'package_blocked'),
+        eq(humanRequests.status, 'answered'),
+        sql`${humanRequests.payload}->>'packageKey' = ${pkg.key}`
+      )
+    )
+    .orderBy(desc(humanRequests.answeredAt))
+    .limit(1);
+  if (!request) return null;
+  const choice = typeof request.answer?.choice === 'string' ? request.answer.choice : '';
+  const note = typeof request.answer?.note === 'string' && request.answer.note ? request.answer.note : null;
+  const from = typeof request.payload.agentId === 'string' ? request.payload.agentId : null;
+  const reassignedFrom = choice.startsWith(REASSIGN_PREFIX) && pkg.attempt > 0 ? nameOf(from) : null;
+  const blockedReason = request.payload.cause === 'blocked' && typeof request.payload.reason === 'string' ? request.payload.reason : null;
+  if (!reassignedFrom && !blockedReason && !note) return null;
+  return { reassignedFrom, blockedReason, note };
 }
 
 /** Each member's latest reported exploration in the cycle. */

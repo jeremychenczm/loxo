@@ -623,9 +623,11 @@ export type Plan = typeof plans.$inferSelect;
  * pending until its branch exists; branched while it is built; built once
  * checkpointed; integrated once merged. A package that conflicts with the
  * integration branch is conflicted, then resolving while its owner merges
- * the integration head into the package branch, and built again after.
+ * the integration head into the package branch, and built again after. A
+ * person may skip a package that cannot go on; a reassigned one is pending
+ * again on its next attempt.
  */
-export type WorkPackageStatus = 'pending' | 'branched' | 'built' | 'conflicted' | 'resolving' | 'integrated';
+export type WorkPackageStatus = 'pending' | 'branched' | 'built' | 'conflicted' | 'resolving' | 'integrated' | 'skipped';
 
 /** The packages of the pinned plan, one row each; keys are unique within a task. */
 export const workPackages = pgTable(
@@ -1009,7 +1011,9 @@ export type HumanRequestKind =
   | 'base_drift'
   | 'member_failed'
   | 'engine_error'
-  | 'plan_dispute';
+  | 'plan_dispute'
+  | 'package_blocked'
+  | 'workspace_recovery';
 
 export type HumanRequestStatus = 'open' | 'answered' | 'expired' | 'cancelled';
 

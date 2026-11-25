@@ -9,6 +9,7 @@ import {
   dispatches,
   humanRequests,
   phaseTransitions,
+  platformOps,
   taskMembers,
   tasks,
   workPackages,
@@ -23,7 +24,7 @@ import { findRepository } from '../code-workspaces/workspace.service';
 import { crashPoint } from '../ownership/crash-points';
 import { storage } from '../../storage/layout';
 import { pinPlan, recordPlan } from './plans';
-import { requestPlatformOp } from './platform-ops';
+import { queuePlatformRun, requestPlatformOp } from './platform-ops';
 import { createQueuedRun, worktreeGateKey } from '../runs/runs.service';
 import { decide, type Action, type EngineSettings } from './engine';
 import { FINISHED_PHASES } from './phases';
@@ -312,6 +313,48 @@ async function applyAction(tx: Tx, task: Task, action: Action, queued: Run[]): P
     case 'package_op':
       queued.push(...(await requestPackageOp(tx, task, action)));
       return;
+    case 'retry_op': {
+      // A person asked for the failed operation again: from its first attempt.
+      const [op] = await tx
+        .update(platformOps)
+        .set({ status: 'wanted', error: null, updatedAt: new Date() })
+        .where(and(eq(platformOps.taskId, task.id), eq(platformOps.opKey, action.opKey), eq(platformOps.status, 'failed')))
+        .returning();
+      if (op) queued.push(await queuePlatformRun(tx, task.userId, op, { attempt: 1, reason: `Retrying platform operation ${op.kind} at a person's request` }));
+      return;
+    }
+    case 'recover_worktree': {
+      // Exempt from the quarantine at admission; settling it releases the worktree.
+      const { run } = await requestPlatformOp(tx, {
+        userId: task.userId,
+        taskId: task.id,
+        opKey: action.opKey,
+        kind: action.kind,
+        args: { runId: action.runId },
+        workspaceId: action.workspaceId,
+      });
+      if (run) queued.push(run);
+      return;
+    }
+    case 'reassign_package':
+      // The next attempt branches again, in the new owner's worktree, from where the previous owner left the package.
+      await tx
+        .update(workPackages)
+        .set({
+          ownerAgentId: action.agentId,
+          attempt: sql`${workPackages.attempt} + 1`,
+          status: 'pending',
+          branch: null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(workPackages.taskId, task.id), eq(workPackages.key, action.packageKey)));
+      return;
+    case 'skip_package':
+      await tx
+        .update(workPackages)
+        .set({ status: 'skipped', updatedAt: new Date() })
+        .where(and(eq(workPackages.taskId, task.id), eq(workPackages.key, action.packageKey)));
+      return;
     case 'skip_member':
       await tx
         .update(taskMembers)
@@ -410,29 +453,33 @@ const LIVE_WORKTREE = notInArray(workspaces.status, ['merged', 'retained', 'aban
 /**
  * A package operation in the worktree it belongs to: the integration
  * worktree to merge, the owner's for everything else. Keyed by the engine,
- * so asking again queues nothing.
+ * so asking again queues nothing. A reassigned package branches from where
+ * its previous owner left it and keeps the start it grew from.
  */
 async function requestPackageOp(tx: Tx, task: Task, action: Extract<Action, { type: 'package_op' }>): Promise<Run[]> {
   const [pkg] = await tx
     .select()
     .from(workPackages)
     .where(and(eq(workPackages.taskId, task.id), eq(workPackages.key, action.packageKey)));
-  if (!pkg?.ownerAgentId) throw new Error(`Package "${action.packageKey}" has no owner to work for`);
+  if (!pkg) throw new Error(`Package "${action.packageKey}" does not exist`);
+  if (action.kind !== 'integrate' && !pkg.ownerAgentId) throw new Error(`Package "${pkg.key}" has no owner to work for`);
   const [worktree] = await tx
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(
       action.kind === 'integrate'
         ? and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'integration'), LIVE_WORKTREE)
-        : and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'member'), eq(workspaces.agentId, pkg.ownerAgentId), LIVE_WORKTREE)
+        : and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'member'), eq(workspaces.agentId, pkg.ownerAgentId!), LIVE_WORKTREE)
     );
   if (!worktree) throw new Error(`Package "${pkg.key}" has no worktree for ${action.kind}`);
   const args: Record<string, unknown> = { packageKey: pkg.key };
   if (action.kind === 'branch_package') {
     args.branch = packageBranchName(task.number, pkg.key, pkg.attempt);
-    args.startCommit = action.startCommit;
-  } else if (action.kind === 'checkpoint' || action.kind === 'finish_resolve') {
-    const [owner] = await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, pkg.ownerAgentId));
+    const resumed = pkg.attempt > 0 && pkg.startCommit !== null;
+    args.startCommit = resumed ? pkg.startCommit : action.startCommit;
+    if (resumed) args.fromCommit = pkg.headCommit ?? pkg.startCommit;
+  } else if (action.kind === 'checkpoint' || action.kind === 'finish_resolve' || action.kind === 'park_package') {
+    const [owner] = await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, pkg.ownerAgentId!));
     args.author = owner?.name ?? '';
   }
   const { run } = await requestPlatformOp(tx, {

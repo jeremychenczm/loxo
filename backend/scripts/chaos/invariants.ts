@@ -477,8 +477,9 @@ const lostHandoffs: Check = async ({ db, handoffs = [] }) => {
  * commit, each onto the head the one before it left; a conflict, or a
  * package found already in, is recorded against a head on that chain; a
  * package that depends on another starts at or after the head that merged
- * it, and merges after it; and a live integration worktree with no merge in
- * flight sits at the end of the chain. Rows are walked by commit, not by
+ * it, and merges after it, unless a person skipped that dependency; and a
+ * live integration worktree with no merge in flight sits at the end of the
+ * chain. Rows are walked by commit, not by
  * time: a retried merge may record after one that went in on top of it.
  */
 const integrationHistory: Check = async ({ db }) => {
@@ -527,13 +528,16 @@ const integrationHistory: Check = async ({ db }) => {
     }
 
     const merged = new Set(recorded.filter((r) => r.outcome === 'merged').map((r) => r.package_key));
-    const packages = await rows<{ key: string; depends_on: string[]; start_commit: string | null }>(
+    const packages = await rows<{ key: string; depends_on: string[]; start_commit: string | null; status: string }>(
       db,
-      'SELECT key, depends_on, start_commit FROM work_packages WHERE task_id = $1',
+      'SELECT key, depends_on, start_commit, status FROM work_packages WHERE task_id = $1',
       [task.id]
     );
+    const skipped = new Set(packages.filter((p) => p.status === 'skipped').map((p) => p.key));
     for (const p of packages) {
       for (const dep of p.depends_on) {
+        // A skipped dependency is never merged; its dependents went ahead without it.
+        if (skipped.has(dep)) continue;
         const depAt = mergedAt.get(dep);
         if (depAt === undefined) {
           // Found already in without a merge of its own: nothing to order against.

@@ -13,19 +13,20 @@ import {
   type Plan,
   type PlatformOpStatus,
   type Task,
+  type WorkshopPhase,
 } from '../../db/schema';
-import type {
-  DispatchView,
-  MemberView,
-  PackageOpKind,
-  PackageView,
+import { agentPhase } from './phases';
+import {
+  PACKAGE_OP_KINDS,
+  type DispatchView,
+  type MemberView,
+  type PackageView,
+  type QuarantineView,
   PlanView,
-  RequestView,
-  WorkshopState,
-  WorktreeState,
+  type RequestView,
+  type WorkshopState,
+  type WorktreeState,
 } from './engine';
-
-const PACKAGE_OP_KINDS: readonly PackageOpKind[] = ['branch_package', 'checkpoint', 'integrate', 'begin_resolve', 'finish_resolve'];
 
 /** What Brief freezes; later phases read the roster and lead from here, never from the live task. */
 export interface WorkshopSnapshot {
@@ -83,12 +84,18 @@ async function packagesOf(tx: Tx, taskId: string, planRows: Plan[]): Promise<Pac
     }));
 }
 
-async function packageOpsOf(tx: Tx, taskId: string): Promise<Record<string, PlatformOpStatus>> {
+async function packageOpsOf(
+  tx: Tx,
+  taskId: string
+): Promise<{ statuses: Record<string, PlatformOpStatus>; failedAtMs: Record<string, number> }> {
   const rows = await tx
-    .select({ opKey: platformOps.opKey, status: platformOps.status })
+    .select({ opKey: platformOps.opKey, status: platformOps.status, updatedAt: platformOps.updatedAt })
     .from(platformOps)
-    .where(and(eq(platformOps.taskId, taskId), inArray(platformOps.kind, [...PACKAGE_OP_KINDS])));
-  return Object.fromEntries(rows.map((r) => [r.opKey, r.status]));
+    .where(and(eq(platformOps.taskId, taskId), inArray(platformOps.kind, [...PACKAGE_OP_KINDS, 'reset_to_before', 'reconcile_worktree'])));
+  return {
+    statuses: Object.fromEntries(rows.map((r) => [r.opKey, r.status])),
+    failedAtMs: Object.fromEntries(rows.filter((r) => r.status === 'failed').map((r) => [r.opKey, r.updatedAt.getTime()])),
+  };
 }
 
 async function integrationHeadOf(tx: Tx, task: Task): Promise<string | null> {
@@ -104,6 +111,46 @@ async function integrationHeadOf(tx: Tx, task: Task): Promise<string | null> {
       )
     );
   return row?.headCommit ?? null;
+}
+
+/**
+ * The task's quarantined member worktrees, each with the last agent run
+ * there (the one whose owner was lost) and whether an interrupted run there
+ * still waits on its retry request.
+ */
+async function quarantinesOf(tx: Tx, taskId: string): Promise<QuarantineView[]> {
+  const rows = await tx.execute<{
+    workspace_id: string;
+    agent_id: string | null;
+    run_id: string | null;
+    dispatch_id: string | null;
+    phase: WorkshopPhase | null;
+    can_discard: boolean | null;
+    awaiting_retry: boolean;
+  }>(sql`
+    SELECT w.id AS workspace_id, w.agent_id, r.id AS run_id, r.dispatch_id, d.phase,
+      (r.before_head IS NOT NULL AND r.before_tree IS NOT NULL) AS can_discard,
+      EXISTS (
+        SELECT 1 FROM ${runs} i JOIN ${humanRequests} h ON h.run_id = i.id
+        WHERE i.workspace_id = w.id AND i.status = 'interrupted' AND h.kind = 'retry' AND h.status = 'open'
+      ) AS awaiting_retry
+    FROM ${workspaces} w
+    LEFT JOIN LATERAL (
+      SELECT x.id, x.dispatch_id, x.before_head, x.before_tree FROM ${runs} x
+      WHERE x.workspace_id = w.id AND x.actor = 'agent' ORDER BY x.created_at DESC LIMIT 1
+    ) r ON true
+    LEFT JOIN ${dispatches} d ON d.id = r.dispatch_id
+    WHERE w.task_id = ${taskId} AND w.status = 'quarantined'
+  `);
+  return rows.rows.map((r) => ({
+    workspaceId: r.workspace_id,
+    agentId: r.agent_id,
+    runId: r.run_id,
+    dispatchId: r.dispatch_id,
+    readOnly: r.phase === null || (agentPhase(r.phase)?.readOnly ?? true),
+    canDiscard: r.can_discard === true,
+    awaitingRetry: r.awaiting_retry,
+  }));
 }
 
 /** Active members in speaking order, for a workshop that has not frozen its snapshot yet. */
@@ -178,6 +225,7 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
     kind: r.kind,
     dedupeKey: r.dedupeKey,
     status: r.status,
+    payload: r.payload,
     answer: r.answer ?? null,
     expiresAtMs: r.expiresAt?.getTime() ?? null,
   }));
@@ -192,6 +240,7 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
     dispatchId: p.dispatchId,
   }));
 
+  const ops = await packageOpsOf(tx, task.id);
   const [clock] = await tx.execute<{ now_ms: string }>(sql`SELECT (extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms`).then((r) => r.rows);
 
   return {
@@ -211,7 +260,9 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
     plans: planViews,
     planPinned: task.planHash !== null,
     packages: await packagesOf(tx, task.id, planRows),
-    packageOps: await packageOpsOf(tx, task.id),
+    packageOps: ops.statuses,
+    opFailedAtMs: ops.failedAtMs,
+    quarantines: await quarantinesOf(tx, task.id),
     baseCommit: snapshot?.baseCommit ?? null,
     integrationHead: await integrationHeadOf(tx, task),
     nowMs: Number(clock!.now_ms),

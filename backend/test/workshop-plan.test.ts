@@ -360,7 +360,16 @@ describe('what plan, plan review and build work from', () => {
     expect(ui.prompt).not.toContain('Your package: api');
     expect(JSON.parse(ui.snapshot).workshop.materials).toEqual({
       plan: expect.objectContaining({ version: 1, packages: [expect.objectContaining({ key: 'api', owner: a }), expect.objectContaining({ key: 'ui', owner: b })] }),
-      package: { key: 'ui', title: 'Lockout message', area: 'web/login', dependsOn: ['api'], acceptance: ['Shows the wait'], branch: null },
+      package: {
+        key: 'ui',
+        title: 'Lockout message',
+        area: 'web/login',
+        dependsOn: ['api'],
+        skippedDependencies: [],
+        acceptance: ['Shows the wait'],
+        branch: null,
+        decision: null,
+      },
     });
   });
 

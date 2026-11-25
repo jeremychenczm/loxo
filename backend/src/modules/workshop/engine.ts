@@ -49,6 +49,7 @@ export interface RequestView {
   kind: HumanRequestKind;
   dedupeKey: string | null;
   status: HumanRequestStatus;
+  payload: Record<string, unknown>;
   answer: Record<string, unknown> | null;
   /** Null for a request that does not expire. */
   expiresAtMs: number | null;
@@ -77,7 +78,37 @@ export interface PackageView {
   resolves: number;
 }
 
-export type PackageOpKind = 'branch_package' | 'checkpoint' | 'integrate' | 'begin_resolve' | 'finish_resolve';
+export const PACKAGE_OP_KINDS = ['branch_package', 'checkpoint', 'integrate', 'begin_resolve', 'finish_resolve', 'park_package'] as const;
+
+export type PackageOpKind = (typeof PACKAGE_OP_KINDS)[number];
+
+/**
+ * A member worktree quarantined after a run there lost its owner: its agent
+ * may still have been writing. A person decides what happens to it, unless
+ * the run's dispatch was read-only (its worktree is put back) or an
+ * interrupted run there already has its own retry request.
+ */
+export interface QuarantineView {
+  workspaceId: string;
+  agentId: string | null;
+  /** The last agent run in the worktree; null when there was none. */
+  runId: string | null;
+  dispatchId: string | null;
+  readOnly: boolean;
+  /** The run pinned a before-state to put the worktree back to. */
+  canDiscard: boolean;
+  awaitingRetry: boolean;
+}
+
+export type RecoveryOpKind = 'reset_to_before' | 'reconcile_worktree';
+
+export function recoveryOpKey(kind: RecoveryOpKind, runId: string): string {
+  return `${kind === 'reset_to_before' ? 'reset' : 'reconcile'}:${runId}`;
+}
+
+export function workspaceRecoveryKey(q: Pick<QuarantineView, 'workspaceId' | 'runId'>): string {
+  return `workspace_recovery:${q.workspaceId}:${q.runId}`;
+}
 
 export interface WorkshopState {
   taskId: string;
@@ -107,6 +138,10 @@ export interface WorkshopState {
   packages: PackageView[];
   /** Status of each package operation asked for, by operation key. */
   packageOps: Record<string, PlatformOpStatus>;
+  /** When each failed package operation last failed, by operation key. */
+  opFailedAtMs: Record<string, number>;
+  /** Quarantined member worktrees. */
+  quarantines: QuarantineView[];
   /** The frozen base commit; null without a repository. */
   baseCommit: string | null;
   /** The integration worktree's head as last recorded; null without a repository. */
@@ -164,6 +199,10 @@ export type Action =
       /** Where a package branch starts; set for branch_package only. */
       startCommit?: string;
     }
+  | { type: 'retry_op'; opKey: string }
+  | { type: 'recover_worktree'; kind: RecoveryOpKind; workspaceId: string; runId: string; opKey: string }
+  | { type: 'reassign_package'; packageKey: string; agentId: string }
+  | { type: 'skip_package'; packageKey: string }
   | { type: 'transition'; from: WorkshopPhase | null; to: WorkshopPhase; cycle: number; round: number; cause: Record<string, unknown> }
   | { type: 'stop'; reason: string };
 
@@ -178,21 +217,25 @@ export function planDisputeKey(cycle: number): string {
   return `plan_dispute:${cycle}`;
 }
 
-/**
- * A build failure is per package: one owner builds several packages, each
- * from round 0. A resolve numbers its rounds apart from the build, so its
- * failures are keyed apart too.
- */
-export function memberFailedKey(
-  phase: WorkshopPhase,
-  cycle: number,
-  round: number,
-  agentId: string,
-  packageKey = '',
-  purpose?: DispatchPurpose
-): string {
-  return `member_failed:${phase}:${cycle}:${round}:${agentId}${packageKey ? `:${packageKey}` : ''}${purpose === 'resolve' ? ':resolve' : ''}`;
+export function memberFailedKey(phase: WorkshopPhase, cycle: number, round: number, agentId: string): string {
+  return `member_failed:${phase}:${cycle}:${round}:${agentId}`;
 }
+
+/**
+ * Why a package cannot go on, one request per occasion: a dispatch that
+ * ended without its work (failed, cancelled, no report, or reported
+ * blocked), an operation that kept failing, an owner no longer taking part,
+ * or a dependency that was skipped.
+ */
+export const packageBlockedKey = {
+  dispatch: (dispatchId: string) => `package_blocked:${dispatchId}`,
+  /** Each failure of an operation retried before is a new occasion. */
+  operation: (opKey: string, failedAtMs: number) => `package_blocked:op:${opKey}:${failedAtMs}`,
+  owner: (cycle: number, p: Pick<PackageView, 'key' | 'attempt'>) => `package_blocked:owner:${cycle}:${p.key}:${p.attempt}`,
+  dependency: (cycle: number, p: Pick<PackageView, 'key' | 'attempt'>) => `package_blocked:dependency:${cycle}:${p.key}:${p.attempt}`,
+};
+
+export const REASSIGN_PREFIX = 'reassign:';
 
 /** One operation of each kind per package attempt, cycle and resolve: a package goes back to integration after each resolve. */
 export function packageOpKey(kind: PackageOpKind, cycle: number, pkg: Pick<PackageView, 'key' | 'attempt' | 'resolves'>): string {
@@ -211,11 +254,64 @@ export function decide(state: WorkshopState, settings: EngineSettings): Action[]
     return state.worktrees === 'ready' ? [{ type: 'cleanup_worktrees' }] : [];
   }
   if (state.phase === 'brief') return decideBrief(state);
+  const recovery = decideQuarantines(state);
+  if (recovery.stop) return [recovery.stop];
   const spec = agentPhase(state.phase);
   // Platform phases (check, approval, merge) arrive with their steps.
-  if (!spec) return [];
-  if (state.phase === 'build') return decideBuild(state, spec, settings);
-  return decideAgentPhase(state, spec, settings);
+  if (!spec) return recovery.actions;
+  if (state.phase === 'build') return [...recovery.actions, ...decideBuild(state, spec, settings, recovery.held)];
+  return [...recovery.actions, ...decideAgentPhase(state, spec, settings)];
+}
+
+/**
+ * Quarantined worktrees, one incident one request: a read-only dispatch's
+ * worktree is put back to its run's before-state (or re-read, without one)
+ * on its own; for a writing one a person keeps or discards what is there, or
+ * stops the workshop. An interrupted run's retry request already covers its
+ * worktree. Returns the members whose worktree is held until then.
+ */
+function decideQuarantines(state: WorkshopState): { actions: Action[]; held: Set<string>; stop?: Action } {
+  const actions: Action[] = [];
+  const held = new Set<string>();
+  const recover = (q: QuarantineView, kind: RecoveryOpKind) => {
+    const opKey = recoveryOpKey(kind, q.runId!);
+    if (!state.packageOps[opKey]) actions.push({ type: 'recover_worktree', kind, workspaceId: q.workspaceId, runId: q.runId!, opKey });
+  };
+  for (const q of state.quarantines) {
+    if (q.agentId) held.add(q.agentId);
+    if (q.awaitingRetry || !q.runId) continue;
+    if (q.readOnly) {
+      recover(q, q.canDiscard ? 'reset_to_before' : 'reconcile_worktree');
+      continue;
+    }
+    const key = workspaceRecoveryKey(q);
+    const request = requestFor(state, key);
+    if (!request) {
+      actions.push({
+        type: 'open_request',
+        kind: 'workspace_recovery',
+        dedupeKey: key,
+        payload: { workspaceId: q.workspaceId, agentId: q.agentId, runId: q.runId, dispatchId: q.dispatchId },
+        choices: q.canDiscard ? ['keep', 'discard', 'stop'] : ['keep', 'stop'],
+      });
+      continue;
+    }
+    if (request.status !== 'answered') continue;
+    const choice = choiceOf(request);
+    if (choice === 'stop') return { actions, held, stop: { type: 'stop', reason: 'Stopped over a quarantined worktree' } };
+    if (choice === 'keep') recover(q, 'reconcile_worktree');
+    else if (choice === 'discard' && q.canDiscard) recover(q, 'reset_to_before');
+  }
+  return { actions, held };
+}
+
+/** Dispatches whose work a person discarded from a quarantined worktree: reported, but to be done again. */
+function discardedDispatches(state: WorkshopState): Set<unknown> {
+  return new Set(
+    state.requests
+      .filter((r) => r.kind === 'workspace_recovery' && r.status === 'answered' && choiceOf(r) === 'discard')
+      .map((r) => r.payload.dispatchId)
+  );
 }
 
 /** Solo has no plan phase: its one member builds the brief as a single package. */
@@ -513,38 +609,60 @@ function pinAndBuild(state: WorkshopState, plan: PlanView, cause: Record<string,
  * owner reports. A package that conflicts with the integration branch goes
  * back to its owner, ahead of their next package: the platform merges the
  * integration head into the package branch, the owner resolves it there, and
- * the platform commits the merge and integrates the package again. Build
- * ends in Check when every package is in.
+ * the platform commits the merge and integrates the package again.
+ *
+ * A package that cannot go on goes to a person (package_blocked): its build
+ * or resolve ended without the work, an operation on it kept failing, its
+ * owner no longer takes part, or a package it depends on was skipped. The
+ * person retries it (with a note for the owner), reassigns it to another
+ * member, who continues from the branch, skips it, or stops the workshop.
+ * Before a package moves on without its owner, the owner's work is set
+ * aside on its branch. Build ends in Check once every package is in or
+ * skipped.
  */
-function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: EngineSettings): Action[] {
+function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: EngineSettings, held: Set<string> = new Set()): Action[] {
   // A pinned plan always has packages; with none there is nothing to schedule.
   if (state.packages.length === 0) return [];
   const actions: Action[] = [];
   const onRepository = state.hasRepository;
   let unfinished = state.dispatches.filter((d) => UNFINISHED.includes(d.status)).length;
   const byKey = new Map(state.packages.map((p) => [p.key, p]));
-  const slot = (p: PackageView) => (p.ownerAgentId ? slotOf(state, spec, p.ownerAgentId, p.key) : undefined);
   const opOf = (kind: PackageOpKind, p: PackageView) => state.packageOps[packageOpKey(kind, state.cycle, p)];
-  const isIn = (p: PackageView) => (onRepository ? p.status === 'integrated' : slot(p)?.status === 'reported');
-  // The owner's worktree is taken from the package's branch until its checkpoint, and again while a conflict is resolved on it.
+  const inFlight = (status: PlatformOpStatus | undefined) => status === 'wanted' || status === 'running';
+  const isIn = (p: PackageView) => {
+    if (onRepository) return p.status === 'integrated';
+    const latest = buildWork(state, p).latest;
+    return latest?.status === 'reported' && !isBlockedReport(latest);
+  };
+  const settled = (p: PackageView) => p.status === 'skipped' || isIn(p);
+  const discarded = discardedDispatches(state);
+  const taking = (agentId: string | null) => agentId !== null && state.members.some((m) => m.agentId === agentId && !m.skipped);
+  // The owner's worktree is taken from the package's branch until its checkpoint, again while a conflict is resolved on it, and while the package is set aside.
   const holdsOwner = (p: PackageView) =>
-    onRepository
+    inFlight(opOf('park_package', p)) ||
+    (onRepository
       ? p.status === 'branched' ||
         p.status === 'resolving' ||
         (p.status === 'pending' && opOf('branch_package', p) !== undefined) ||
         (p.status === 'conflicted' && opOf('begin_resolve', p) !== undefined)
-      : slot(p) !== undefined && !isIn(p);
-  const busy = new Set(state.packages.filter(holdsOwner).map((p) => p.ownerAgentId));
+      : buildWork(state, p).latest !== undefined && !settled(p));
+  const busy = new Set<string | null>([...held, ...state.packages.filter(holdsOwner).map((p) => p.ownerAgentId)]);
   // A conflict waiting for its owner's worktree goes before that owner's next package.
   const owed = new Set(
     state.packages.filter((p) => p.status === 'conflicted' && opOf('begin_resolve', p) === undefined).map((p) => p.ownerAgentId)
   );
+  /** A skipped dependency is passed over only once a person said to go ahead without it. */
+  const waived = (p: PackageView) => {
+    const request = requestFor(state, packageBlockedKey.dependency(state.cycle, p));
+    return request?.status === 'answered' && choiceOf(request) === 'proceed';
+  };
+  // A package with a skipped dependency is asked about before it gets here.
   const canStart = (p: PackageView) =>
     !busy.has(p.ownerAgentId) &&
     !owed.has(p.ownerAgentId) &&
     p.dependsOn.every((key) => {
       const dep = byKey.get(key);
-      return dep !== undefined && isIn(dep);
+      return dep !== undefined && (isIn(dep) || dep.status === 'skipped');
     });
 
   const dispatchAt = (p: PackageView, purpose: 'build' | 'resolve', round: number) => {
@@ -571,65 +689,130 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
       ...(startCommit ? { startCommit } : {}),
     });
 
+  /** Sets the owner's work aside on the package branch, then moves the package on. */
+  const setAside = (p: PackageView, then: Action) => {
+    const parked = opOf('park_package', p);
+    const hasWork = onRepository && p.status !== 'pending' && p.ownerAgentId !== null;
+    if (!hasWork || parked === 'done') actions.push(then);
+    else if (!parked) packageOp('park_package', p);
+  };
+  const reassignable = (p: PackageView) =>
+    state.members.filter((m) => !m.skipped && m.agentId !== p.ownerAgentId).map((m) => `${REASSIGN_PREFIX}${m.agentId}`);
+
+  /**
+   * Asks a person how a package goes on, once per occasion, and carries out
+   * the answer. Returns the stop a person asked for.
+   */
+  const blocked = (
+    p: PackageView,
+    key: string,
+    payload: Record<string, unknown>,
+    choices: string[],
+    onRetry: () => void
+  ): Action | null => {
+    const request = requestFor(state, key);
+    if (!request) {
+      actions.push({ type: 'open_request', kind: 'package_blocked', dedupeKey: key, payload: { packageKey: p.key, ...payload }, choices });
+      return null;
+    }
+    if (request.status !== 'answered') return null;
+    const choice = choiceOf(request) ?? '';
+    if (choice === 'stop') return { type: 'stop', reason: `Stopped over package ${p.key}` };
+    if (choice === 'retry' || choice === 'proceed') onRetry();
+    else if (choice === 'skip') setAside(p, { type: 'skip_package', packageKey: p.key });
+    else if (choice.startsWith(REASSIGN_PREFIX)) {
+      setAside(p, { type: 'reassign_package', packageKey: p.key, agentId: choice.slice(REASSIGN_PREFIX.length) });
+    }
+    return null;
+  };
+
   /**
    * Carries a package's dispatch through: dispatch, wait, ask once more after
    * no report, then ask a person. Returns the stop a person asked for.
    */
-  const follow = (
-    p: PackageView,
-    owner: string,
-    purpose: 'build' | 'resolve',
-    work: { latest: DispatchView | undefined; misses: number; firstRound: number },
-    onReported: () => void
-  ): Action | null => {
+  const follow = (p: PackageView, owner: string, purpose: 'build' | 'resolve', work: PackageWork, onReported: () => void): Action | null => {
     const s = work.latest;
     if (!s) {
       dispatchAt(p, purpose, work.firstRound);
       return null;
     }
-    if (s.status === 'reported') {
-      onReported();
+    if (s.status === 'reported' && !isBlockedReport(s)) {
+      // The work was thrown away with the worktree's quarantine: build it again.
+      if (discarded.has(s.id)) dispatchAt(p, purpose, s.round + 1);
+      else onReported();
       return null;
     }
     if (UNFINISHED.includes(s.status)) {
       actions.push(...clockActions(state, s));
       return null;
     }
-    // no_report, failed, or cancelled without a report
     if (s.status === 'no_report' && work.misses === 1) {
       dispatchAt(p, purpose, s.round + 1);
       return null;
     }
-    const key = memberFailedKey('build', state.cycle, s.round, owner, p.key, purpose);
-    const request = requestFor(state, key);
-    if (!request) {
-      actions.push({
-        type: 'open_request',
-        kind: 'member_failed',
-        dedupeKey: key,
-        payload: { phase: 'build', purpose, agentId: owner, packageKey: p.key, dispatchId: s.id, outcome: s.status },
-        choices: ['retry', 'stop'],
-      });
-      return null;
-    }
-    if (request.status !== 'answered') return null;
-    const choice = choiceOf(request);
-    if (choice === 'retry') dispatchAt(p, purpose, s.round + 1);
-    else if (choice === 'stop') return { type: 'stop', reason: `Stopped after ${owner} failed to ${purpose} ${p.key}` };
-    return null;
+    // Reported blocked, no report again, failed, or cancelled without a report.
+    const why = s.status === 'reported' ? { cause: 'blocked', reason: s.report?.summary ?? '' } : { cause: s.status };
+    return blocked(
+      p,
+      packageBlockedKey.dispatch(s.id),
+      { ...why, purpose, agentId: owner, dispatchId: s.id },
+      ['retry', ...reassignable(p), 'skip', 'stop'],
+      () => dispatchAt(p, purpose, s.round + 1)
+    );
   };
 
   for (const p of state.packages) {
-    if (isIn(p)) continue;
+    if (settled(p)) continue;
     const owner = p.ownerAgentId;
-    // TODO(workshop): open package_blocked for a package whose owner was deleted.
-    if (!owner) continue;
+
+    // An operation on the package that kept failing.
+    const failed = PACKAGE_OP_KINDS.find((kind) => opOf(kind, p) === 'failed');
+    if (failed) {
+      const opKey = packageOpKey(failed, state.cycle, p);
+      // Setting the package aside is what reassigning and skipping wait on.
+      const choices = failed === 'park_package' ? ['retry', 'stop'] : ['retry', ...reassignable(p), 'skip', 'stop'];
+      const key = packageBlockedKey.operation(opKey, state.opFailedAtMs[opKey] ?? 0);
+      const stop = blocked(p, key, { cause: 'operation_failed', operation: failed }, choices, () => actions.push({ type: 'retry_op', opKey }));
+      if (stop) return [stop];
+      continue;
+    }
+
     if (onRepository && p.status === 'built') {
       if (!opOf('integrate', p)) packageOp('integrate', p);
       continue;
     }
+    // The owner's worktree waits on a person's decision about its quarantine.
+    if (owner && held.has(owner)) continue;
+
+    // Everything else needs the owner.
+    if (!taking(owner)) {
+      const stop = blocked(
+        p,
+        packageBlockedKey.owner(state.cycle, p),
+        { cause: owner ? 'owner_skipped' : 'owner_removed', agentId: owner },
+        [...reassignable(p), 'skip', 'stop'],
+        () => {}
+      );
+      if (stop) return [stop];
+      continue;
+    }
+
+    const notStarted = onRepository ? p.status === 'pending' && !opOf('branch_package', p) : !buildWork(state, p).latest;
+    const skippedDeps = p.dependsOn.filter((key) => byKey.get(key)?.status === 'skipped');
+    if (notStarted && skippedDeps.length > 0 && !waived(p)) {
+      const stop = blocked(
+        p,
+        packageBlockedKey.dependency(state.cycle, p),
+        { cause: 'dependency_skipped', dependencies: skippedDeps },
+        ['proceed', 'skip', 'stop'],
+        () => {}
+      );
+      if (stop) return [stop];
+      continue;
+    }
+
     if (onRepository && p.status === 'pending') {
-      // A branch operation in flight, or failed and waiting on a person, is left to settle.
+      // A branch operation in flight is left to settle.
       if (opOf('branch_package', p) || !canStart(p)) continue;
       busy.add(owner);
       packageOp('branch_package', p, startOf(state, p));
@@ -643,38 +826,68 @@ function decideBuild(state: WorkshopState, spec: AgentPhaseSpec, settings: Engin
       continue;
     }
     if (onRepository && p.status === 'resolving') {
-      const stop = follow(p, owner, 'resolve', resolveWork(state, p), () => {
+      const stop = follow(p, owner!, 'resolve', resolveWork(state, p), () => {
         if (!opOf('finish_resolve', p)) packageOp('finish_resolve', p);
       });
       if (stop) return [stop];
       continue;
     }
 
-    const s = slot(p);
-    if (!s && !onRepository) {
+    const work = buildWork(state, p);
+    if (!work.latest && !onRepository) {
       if (!canStart(p)) continue;
       busy.add(owner);
     }
-    const work = { latest: s, misses: noReportsInInstance(state, spec, owner, p.key), firstRound: state.round };
-    const stop = follow(p, owner, 'build', work, () => {
+    const stop = follow(p, owner!, 'build', work, () => {
       if (onRepository && !opOf('checkpoint', p)) packageOp('checkpoint', p);
     });
     if (stop) return [stop];
   }
 
-  if (state.packages.every(isIn)) {
-    actions.push(transition(state, 'check', 0, { settled: 'build', packages: state.packages.length }));
+  if (state.packages.every(settled)) {
+    const skipped = state.packages.filter((p) => p.status === 'skipped').length;
+    if (skipped === state.packages.length) return [...actions, { type: 'stop', reason: 'Every package was skipped' }];
+    actions.push(transition(state, 'check', 0, { settled: 'build', packages: state.packages.length, skipped }));
   }
   return actions;
+}
+
+function isBlockedReport(d: DispatchView): boolean {
+  return d.report?.outcome === 'blocked';
+}
+
+/** A package's dispatches of one purpose for its current owner, and where the next one starts. */
+interface PackageWork {
+  latest: DispatchView | undefined;
+  misses: number;
+  firstRound: number;
+}
+
+/**
+ * The package's builds. Rounds keep counting up across owners, so the
+ * latest build is the current owner's only while they hold the package: a
+ * package reassigned starts its new owner on the next round.
+ */
+function buildWork(state: WorkshopState, p: PackageView): PackageWork {
+  const all = state.dispatches
+    .filter((d) => d.purpose === 'build' && d.packageKey === p.key && d.cycle === state.cycle)
+    .sort((a, b) => a.round - b.round);
+  const last = all.at(-1);
+  return {
+    latest: last && last.agentId === p.ownerAgentId ? last : undefined,
+    misses: all.filter((d) => d.agentId === p.ownerAgentId && d.status === 'no_report').length,
+    firstRound: last ? last.round + 1 : state.round,
+  };
 }
 
 /**
  * The dispatches of a package's resolve in progress. Each resolve ends with
  * one reported dispatch, so those after the package's earlier resolves are
  * the current one's; rounds keep counting up across resolves, so a new
- * resolve never reuses a dispatch key.
+ * resolve never reuses a dispatch key. A resolve its previous owner left
+ * unfinished is not the new owner's.
  */
-function resolveWork(state: WorkshopState, p: PackageView): { latest: DispatchView | undefined; misses: number; firstRound: number } {
+function resolveWork(state: WorkshopState, p: PackageView): PackageWork {
   const all = state.dispatches
     .filter((d) => d.purpose === 'resolve' && d.packageKey === p.key)
     .sort((a, b) => a.cycle - b.cycle || a.round - b.round);
@@ -687,9 +900,11 @@ function resolveWork(state: WorkshopState, p: PackageView): { latest: DispatchVi
     }
   }
   const current = all.slice(from);
+  const last = current.at(-1);
+  const mine = last?.agentId === p.ownerAgentId;
   return {
-    latest: current.at(-1),
-    misses: current.filter((d) => d.status === 'no_report').length,
+    latest: mine ? last : undefined,
+    misses: mine ? current.filter((d) => d.agentId === p.ownerAgentId && d.status === 'no_report').length : 0,
     firstRound: all.length > 0 ? all.at(-1)!.round + 1 : state.round,
   };
 }

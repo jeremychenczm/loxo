@@ -25,6 +25,7 @@ import {
   type WorktreeObservation,
 } from './platform-op-kinds';
 import type { RunLease } from '../ownership/lease';
+import { PACKAGE_OP_KINDS } from './engine';
 import { createQueuedRun, worktreeGateKey } from '../runs/runs.service';
 
 /**
@@ -314,12 +315,17 @@ export function platformOpOfRequestKey(dedupeKey: string | null): string | null 
   return dedupeKey?.startsWith(OP_REQUEST_PREFIX) ? dedupeKey.slice(OP_REQUEST_PREFIX.length) : null;
 }
 
-/** Gives up on an operation and asks a person, once per operation. */
+/**
+ * Gives up on an operation and asks a person, once per operation. The
+ * workshop engine asks about a failed package operation itself, since the
+ * answers move the package on.
+ */
 export async function failPlatformOp(tx: Tx, op: PlatformOp, attempts: number, error: string): Promise<void> {
   await tx
     .update(platformOps)
     .set({ status: 'failed', attempts, error, updatedAt: new Date() })
     .where(eq(platformOps.id, op.id));
+  if ((PACKAGE_OP_KINDS as readonly string[]).includes(op.kind)) return;
   const dedupeKey = `${OP_REQUEST_PREFIX}${op.id}`;
   const [open] = await tx
     .select({ id: humanRequests.id })

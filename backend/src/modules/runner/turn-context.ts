@@ -162,7 +162,7 @@ const PHASE_GUIDANCE: Partial<Record<WorkshopPhase, string[]>> = {
   build: [
     'Build phase. Build your package below, and only that package; the plan says who builds the rest, and packages that do not depend on each other are built at the same time.',
     'Make the change in your worktree. No placeholders and no descriptions of work you did not do.',
-    'Finish by calling submit_result with a concise work report that names the files you created or changed.',
+    'Finish by calling submit_result with a concise work report that names the files you created or changed. If you cannot finish the package, call submit_result with outcome blocked and say what stops you; a person decides how it goes on.',
   ],
 };
 
@@ -197,14 +197,26 @@ function formatPlan(plan: PlanMaterial): string {
 }
 
 function formatPackage(p: PackageMaterial): string {
+  const done = p.dependsOn.filter((key) => !p.skippedDependencies.includes(key));
   const after = p.branch
-    ? `It builds on ${p.dependsOn.join(', ')}, already merged into the commit your branch starts from.`
-    : `It builds on ${p.dependsOn.join(', ')}, already done.`;
+    ? `It builds on ${done.join(', ')}, already merged into the commit your branch starts from.`
+    : `It builds on ${done.join(', ')}, already done.`;
+  const decision = p.decision;
   return [
     `Your package: ${p.key}: ${p.title}`,
     `Area: ${p.area}`,
     `Acceptance: ${p.acceptance.join('; ')}`,
-    p.dependsOn.length ? after : 'It depends on no other package.',
+    done.length ? after : p.skippedDependencies.length ? '' : 'It depends on no other package.',
+    p.skippedDependencies.length
+      ? `It was planned on top of ${p.skippedDependencies.join(', ')}, which a person skipped; build it without that work.`
+      : '',
+    decision?.reassignedFrom
+      ? p.branch
+        ? `This package was reassigned to you from ${decision.reassignedFrom}. Your branch already holds their work; continue from it.`
+        : `This package was reassigned to you from ${decision.reassignedFrom}; continue their work.`
+      : '',
+    decision?.blockedReason ? `It was reported blocked: ${decision.blockedReason}` : '',
+    decision?.note ? `A person's note on it: ${decision.note}` : '',
     p.branch ? `Your worktree is on branch ${p.branch}. Stay on it; the platform commits your changes when you report.` : '',
   ]
     .filter(Boolean)

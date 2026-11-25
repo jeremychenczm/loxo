@@ -3,12 +3,15 @@ import {
   decide,
   elapsedMs,
   memberFailedKey,
+  packageBlockedKey,
   planDisputeKey,
+  workspaceRecoveryKey,
   questionsKey,
   type Action,
   type DispatchView,
   type EngineSettings,
   type PackageView,
+  type QuarantineView,
   type WorkshopState,
 } from '../src/modules/workshop/engine';
 import type { WorkPackageStatus } from '../src/db/schema';
@@ -43,6 +46,8 @@ function workshop(overrides: Partial<WorkshopState> = {}): WorkshopState {
     planPinned: false,
     packages: [],
     packageOps: {},
+    opFailedAtMs: {},
+    quarantines: [],
     baseCommit: null,
     integrationHead: null,
     nowMs: 1_000_000,
@@ -99,6 +104,7 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
           kind: a.kind,
           dedupeKey: a.dedupeKey,
           status: 'open',
+          payload: a.payload,
           answer: null,
           expiresAtMs: a.ttlMs === undefined ? null : s.nowMs + a.ttlMs,
         });
@@ -120,7 +126,17 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
         s.planPinned = true;
         break;
       case 'package_op':
+      case 'retry_op':
+      case 'recover_worktree':
         s.packageOps[a.opKey] = 'wanted';
+        break;
+      case 'reassign_package':
+        s.packages = s.packages.map((p) =>
+          p.key === a.packageKey ? { ...p, ownerAgentId: a.agentId, attempt: p.attempt + 1, status: 'pending' } : p
+        );
+        break;
+      case 'skip_package':
+        s.packages = s.packages.map((p) => (p.key === a.packageKey ? { ...p, status: 'skipped' } : p));
         break;
       case 'skip_member':
         s.members = s.members.map((m) => (m.agentId === a.agentId ? { ...m, skipped: true } : m));
@@ -187,7 +203,7 @@ function answer(s: WorkshopState, dedupeKey: string, choice: string): WorkshopSt
 
 const BASE = 'b'.repeat(40);
 
-function pkg(key: string, ownerAgentId: string, dependsOn: string[] = [], status: WorkPackageStatus = 'pending'): PackageView {
+function pkg(key: string, ownerAgentId: string | null, dependsOn: string[] = [], status: WorkPackageStatus = 'pending'): PackageView {
   return { key, ownerAgentId, dependsOn, status, attempt: 0, resolves: 0 };
 }
 
@@ -240,6 +256,21 @@ const branchOp = (key: string, startCommit: string) => ({
 });
 const checkpointOp = (key: string) => ({ type: 'package_op', kind: 'checkpoint', packageKey: key, opKey: `checkpoint:0:0:${key}` });
 const integrateOp = (key: string) => ({ type: 'package_op', kind: 'integrate', packageKey: key, opKey: `integrate:0:0:${key}` });
+const parkOp = (key: string, attempt = 0) => ({ type: 'package_op', kind: 'park_package', packageKey: key, opKey: `park_package:0:${attempt}:${key}` });
+const blockedAsk = (dedupeKey: string, payload: Record<string, unknown>, choices: string[]) => ({
+  type: 'open_request',
+  kind: 'package_blocked',
+  dedupeKey,
+  payload,
+  choices,
+});
+/** What a person may do about a package: retry it, hand it to another member, skip it, or stop. */
+const choicesFor = (owner: string) => [
+  'retry',
+  ...[LEAD, PEER, THIRD].filter((a) => a !== owner).map((a) => `reassign:${a}`),
+  'skip',
+  'stop',
+];
 const buildOf = (agentId: string, key: string, round = 0) =>
   expect.objectContaining({ type: 'dispatch', phase: 'build', purpose: 'build', agentId, packageKey: key, round, readOnly: false });
 
@@ -274,7 +305,7 @@ describe('workshop engine: build', () => {
     s = buildAndMerge(s, 'ui', 'i2');
     r = step(s);
     expect(r.actions).toEqual([
-      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 2 } },
+      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 2, skipped: 0 } },
     ]);
   });
 
@@ -307,12 +338,31 @@ describe('workshop engine: build', () => {
     expect(r.actions).toEqual([branchOp('ui', 'i1')]);
   });
 
-  it('leaves a package whose operation failed to the person asked about it', () => {
-    const s = building([pkg('api', LEAD), pkg('docs', LEAD)], { packageOps: { 'branch_package:0:0:api': 'failed' } });
-    // api waits on the person; docs waits for its owner's worktree.
-    expect(decide(s, settings)).toEqual([]);
-    const built = building([pkg('api', LEAD, [], 'built')], { packageOps: { 'integrate:0:0:api': 'failed' } });
-    expect(decide(built, settings)).toEqual([]);
+  it('asks about an operation that kept failing, retries it on request, and asks again if it fails once more', () => {
+    const opKey = 'branch_package:0:0:api';
+    let s = building([pkg('api', LEAD), pkg('docs', LEAD)], { packageOps: { [opKey]: 'failed' }, opFailedAtMs: { [opKey]: 111 } });
+    let r = step(s);
+    const key = packageBlockedKey.operation(opKey, 111);
+    // docs waits for its owner's worktree meanwhile.
+    expect(r.actions).toEqual([
+      blockedAsk(key, { packageKey: 'api', cause: 'operation_failed', operation: 'branch_package' }, choicesFor(LEAD)),
+    ]);
+    expect(decide(r.next, settings)).toEqual([]);
+    r = step(answer(r.next, key, 'retry'));
+    expect(r.actions).toEqual([{ type: 'retry_op', opKey }]);
+
+    // The retry fails as well: a new occasion, a new question.
+    s = structuredClone(r.next);
+    s.packageOps[opKey] = 'failed';
+    s.opFailedAtMs[opKey] = 222;
+    r = step(s);
+    expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: packageBlockedKey.operation(opKey, 222) }]);
+
+    // A package that could not be merged is asked about the same way.
+    const built = building([pkg('api', LEAD, [], 'built')], { packageOps: { 'integrate:0:0:api': 'failed' }, opFailedAtMs: { 'integrate:0:0:api': 5 } });
+    expect(decide(built, settings)).toMatchObject([
+      { kind: 'package_blocked', dedupeKey: packageBlockedKey.operation('integrate:0:0:api', 5), payload: { operation: 'integrate' } },
+    ]);
   });
 
   it('without a repository, sends packages to their owners in order and counts one in once reported', () => {
@@ -323,7 +373,7 @@ describe('workshop engine: build', () => {
     expect(r.actions).toEqual([buildOf(LEAD, 'docs'), buildOf(PEER, 'ui')]);
     r = step(settlePackage(settlePackage(r.next, 'docs', reported()), 'ui', reported()));
     expect(r.actions).toEqual([
-      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 3 } },
+      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 3, skipped: 0 } },
     ]);
   });
 
@@ -334,43 +384,158 @@ describe('workshop engine: build', () => {
     expect(step(settlePackage(r.next, 'api', reported())).actions).toEqual([buildOf(PEER, 'ui')]);
   });
 
-  it('asks once more when a build gives no report, then asks a person about that package', () => {
+  it('asks once more when a build gives no report, then asks a person how the package goes on', () => {
     let r = step(building([pkg('api', LEAD, [], 'branched')]));
     expect(r.actions).toEqual([buildOf(LEAD, 'api')]);
     r = step(settlePackage(r.next, 'api', { status: 'no_report' }));
     expect(r.actions).toEqual([buildOf(LEAD, 'api', 1)]);
     r = step(settlePackage(r.next, 'api', { status: 'no_report' }));
-    const key = memberFailedKey('build', 0, 1, LEAD, 'api');
+    const first = r.next.dispatches[1]!.id;
+    const key = packageBlockedKey.dispatch(first);
     expect(r.actions).toEqual([
-      {
-        type: 'open_request',
-        kind: 'member_failed',
-        dedupeKey: key,
-        payload: { phase: 'build', purpose: 'build', agentId: LEAD, packageKey: 'api', dispatchId: r.next.dispatches[1]!.id, outcome: 'no_report' },
-        choices: ['retry', 'stop'],
-      },
+      blockedAsk(key, { packageKey: 'api', cause: 'no_report', purpose: 'build', agentId: LEAD, dispatchId: first }, choicesFor(LEAD)),
     ]);
     expect(decide(r.next, settings)).toEqual([]);
     r = step(answer(r.next, key, 'retry'));
     expect(r.actions).toEqual([buildOf(LEAD, 'api', 2)]);
     r = step(settlePackage(r.next, 'api', { status: 'failed' }));
-    const again = memberFailedKey('build', 0, 2, LEAD, 'api');
-    expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: again }]);
-    expect(decide(answer(r.next, again, 'stop'), settings)).toEqual([
-      { type: 'stop', reason: `Stopped after ${LEAD} failed to build api` },
-    ]);
+    const again = packageBlockedKey.dispatch(r.next.dispatches[2]!.id);
+    expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: again, payload: { cause: 'failed' } }]);
+    expect(decide(answer(r.next, again, 'stop'), settings)).toEqual([{ type: 'stop', reason: 'Stopped over package api' }]);
   });
 
   it('asks about each package of an owner on its own, not reusing an answer about another', () => {
     let r = step(workshop({ phase: 'build', planPinned: true, packages: [pkg('api', LEAD), pkg('docs', LEAD)] }));
     r = step(settlePackage(r.next, 'api', { status: 'failed' }));
-    const apiKey = memberFailedKey('build', 0, 0, LEAD, 'api');
+    const apiKey = packageBlockedKey.dispatch(r.next.dispatches[0]!.id);
     expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: apiKey }]);
     r = step(answer(r.next, apiKey, 'retry'));
     r = step(settlePackage(r.next, 'api', reported()));
     expect(r.actions).toEqual([buildOf(LEAD, 'docs')]);
     r = step(settlePackage(r.next, 'docs', { status: 'failed' }));
-    expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: memberFailedKey('build', 0, 0, LEAD, 'docs') }]);
+    expect(r.actions).toMatchObject([{ type: 'open_request', dedupeKey: packageBlockedKey.dispatch(r.next.dispatches[2]!.id) }]);
+  });
+
+  it('asks a person when the owner reports the package blocked, and builds it again on retry without checkpointing', () => {
+    let r = step(building([pkg('api', LEAD, [], 'branched')]));
+    r = step(settlePackage(r.next, 'api', reported({ summary: 'The API spec is missing.', outcome: 'blocked' })));
+    const id = r.next.dispatches[0]!.id;
+    expect(r.actions).toEqual([
+      blockedAsk(
+        packageBlockedKey.dispatch(id),
+        { packageKey: 'api', cause: 'blocked', reason: 'The API spec is missing.', purpose: 'build', agentId: LEAD, dispatchId: id },
+        choicesFor(LEAD)
+      ),
+    ]);
+    r = step(answer(r.next, packageBlockedKey.dispatch(id), 'retry'));
+    expect(r.actions).toEqual([buildOf(LEAD, 'api', 1)]);
+
+    // Without a repository, a blocked report does not count the package in either.
+    r = step(workshop({ phase: 'build', planPinned: true, packages: [pkg('api', LEAD)] }));
+    r = step(settlePackage(r.next, 'api', reported({ summary: 'Stuck.', outcome: 'blocked' })));
+    expect(r.actions).toMatchObject([{ kind: 'package_blocked', payload: { cause: 'blocked' } }]);
+  });
+
+  it("reassigns a package: the owner's work is set aside, then the new owner continues it on its next attempt", () => {
+    let r = step(building([pkg('api', LEAD, [], 'branched'), pkg('docs', LEAD)]));
+    expect(r.actions).toEqual([buildOf(LEAD, 'api')]);
+    r = step(settlePackage(r.next, 'api', { status: 'failed' }));
+    const key = packageBlockedKey.dispatch(r.next.dispatches[0]!.id);
+    r = step(answer(r.next, key, `reassign:${PEER}`));
+    expect(r.actions).toEqual([parkOp('api')]);
+    // Nothing moves until the work is set aside; the owner's worktree stays taken.
+    expect(decide(r.next, settings)).toEqual([]);
+    r = step(opDone(r.next, 'park_package:0:0:api', 'branched'));
+    expect(r.actions).toEqual([{ type: 'reassign_package', packageKey: 'api', agentId: PEER }]);
+    r = step(r.next);
+    // The new owner branches the next attempt; the old owner is free for their next package.
+    expect(r.actions).toEqual([
+      { type: 'package_op', kind: 'branch_package', packageKey: 'api', opKey: 'branch_package:0:1:api', startCommit: BASE },
+      branchOp('docs', BASE),
+    ]);
+    r = step(opDone(r.next, 'branch_package:0:1:api', 'branched'));
+    // Rounds go on counting, so the new owner's build never reuses the old one's key.
+    expect(r.actions).toContainEqual(buildOf(PEER, 'api', 1));
+  });
+
+  it('reassigns at once a package that was never branched, and without a repository', () => {
+    let r = step(workshop({ phase: 'build', planPinned: true, packages: [pkg('api', LEAD)] }));
+    r = step(settlePackage(r.next, 'api', { status: 'failed' }));
+    r = step(answer(r.next, packageBlockedKey.dispatch(r.next.dispatches[0]!.id), `reassign:${THIRD}`));
+    expect(r.actions).toEqual([{ type: 'reassign_package', packageKey: 'api', agentId: THIRD }]);
+    r = step(r.next);
+    expect(r.actions).toEqual([buildOf(THIRD, 'api', 1)]);
+    r = step(settlePackage(r.next, 'api', reported()));
+    expect(r.actions).toMatchObject([{ type: 'transition', to: 'check' }]);
+  });
+
+  it('asks how a package goes on when its owner was removed or skipped, offering only members taking part', () => {
+    let r = step(building([pkg('api', null)]));
+    const key = packageBlockedKey.owner(0, { key: 'api', attempt: 0 });
+    expect(r.actions).toEqual([
+      blockedAsk(key, { packageKey: 'api', cause: 'owner_removed', agentId: null }, [
+        `reassign:${LEAD}`,
+        `reassign:${PEER}`,
+        `reassign:${THIRD}`,
+        'skip',
+        'stop',
+      ]),
+    ]);
+    r = step(answer(r.next, key, `reassign:${THIRD}`));
+    expect(r.actions).toEqual([{ type: 'reassign_package', packageKey: 'api', agentId: THIRD }]);
+
+    const skipped = building([pkg('ui', THIRD, [], 'branched')], {
+      members: [LEAD, PEER, THIRD].map((agentId) => ({ agentId, skipped: agentId === THIRD })),
+    });
+    expect(decide(skipped, settings)).toEqual([
+      blockedAsk(packageBlockedKey.owner(0, { key: 'ui', attempt: 0 }), { packageKey: 'ui', cause: 'owner_skipped', agentId: THIRD }, [
+        `reassign:${LEAD}`,
+        `reassign:${PEER}`,
+        'skip',
+        'stop',
+      ]),
+    ]);
+  });
+
+  it('skips a package after setting its work aside, and asks about each package that depends on it', () => {
+    let r = step(building([pkg('api', LEAD, [], 'branched'), pkg('ui', PEER, ['api']), pkg('docs', THIRD, ['ui']), pkg('misc', PEER)]));
+    r = step(settlePackage(r.next, 'api', { status: 'failed' }));
+    r = step(answer(r.next, packageBlockedKey.dispatch(r.next.dispatches[0]!.id), 'skip'));
+    expect(r.actions).toEqual([parkOp('api')]);
+    r = step(opDone(r.next, 'park_package:0:0:api', 'branched'));
+    expect(r.actions).toEqual([{ type: 'skip_package', packageKey: 'api' }]);
+
+    // ui depends on the skipped package: a person decides; docs waits on ui; misc goes on.
+    r = step(r.next);
+    const uiKey = packageBlockedKey.dependency(0, { key: 'ui', attempt: 0 });
+    expect(r.actions).toContainEqual(blockedAsk(uiKey, { packageKey: 'ui', cause: 'dependency_skipped', dependencies: ['api'] }, ['proceed', 'skip', 'stop']));
+    expect(r.actions.filter((a) => a.type === 'open_request')).toHaveLength(1);
+
+    // Skipping ui too needs no setting aside; then docs is asked about.
+    r = step(answer(r.next, uiKey, 'skip'));
+    expect(r.actions).toEqual([{ type: 'skip_package', packageKey: 'ui' }]);
+    r = step(r.next);
+    const docsKey = packageBlockedKey.dependency(0, { key: 'docs', attempt: 0 });
+    expect(r.actions).toMatchObject([{ dedupeKey: docsKey, payload: { dependencies: ['ui'] } }]);
+
+    // Going ahead without it starts docs from the integration head as it stands.
+    r = step(answer(r.next, docsKey, 'proceed'));
+    expect(r.actions).toEqual([branchOp('docs', BASE)]);
+  });
+
+  it('stops when every package is skipped, and counts skipped packages on the way to Check', () => {
+    let r = step(building([pkg('api', LEAD, [], 'skipped'), pkg('ui', PEER, [], 'integrated')]));
+    expect(r.actions).toEqual([{ type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 2, skipped: 1 } }]);
+    r = step(building([pkg('api', LEAD, [], 'skipped')]));
+    expect(r.actions).toEqual([{ type: 'stop', reason: 'Every package was skipped' }]);
+  });
+
+  it('offers only retry or stop when setting a package aside keeps failing', () => {
+    const opKey = 'park_package:0:0:api';
+    const s = building([pkg('api', LEAD, [], 'branched')], { packageOps: { [opKey]: 'failed' }, opFailedAtMs: { [opKey]: 9 } });
+    expect(decide(s, settings)).toEqual([
+      blockedAsk(packageBlockedKey.operation(opKey, 9), { packageKey: 'api', cause: 'operation_failed', operation: 'park_package' }, ['retry', 'stop']),
+    ]);
   });
 
   it('cancels a build that runs out of time', () => {
@@ -416,7 +581,7 @@ describe('workshop engine: conflicts', () => {
     expect(r.actions).toEqual([resolveOp('integrate', 'ui', 1)]);
     s = opDone(r.next, 'integrate:0:0:ui:r1', 'integrated', 'i2');
     expect(step(s).actions).toEqual([
-      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 2 } },
+      { type: 'transition', from: 'build', to: 'check', cycle: 0, round: 0, cause: { settled: 'build', packages: 2, skipped: 0 } },
     ]);
   });
 
@@ -461,46 +626,52 @@ describe('workshop engine: conflicts', () => {
     expect(r.actions).toEqual([resolveOp('integrate', 'ui', 2)]);
   });
 
-  it('asks once more when a resolve gives no report, then asks a person apart from any answer about the build', () => {
-    // A person already answered "retry" about this package's build in round 1.
-    const buildKey = memberFailedKey('build', 0, 1, PEER, 'ui');
-    let s = building([pkg('api', LEAD, [], 'integrated'), pkg('ui', PEER, [], 'conflicted')], {
-      requests: [{ id: 'old', kind: 'member_failed', dedupeKey: buildKey, status: 'answered', answer: { choice: 'retry' }, expiresAtMs: null }],
-    });
+  it('asks once more when a resolve gives no report, then asks a person how the package goes on', () => {
+    let s = building([pkg('api', LEAD, [], 'integrated'), pkg('ui', PEER, [], 'conflicted')]);
     s = resolving(s, 'ui');
     let r = step(s);
     expect(r.actions).toEqual([resolveOf(PEER, 'ui')]);
     r = step(settlePackage(r.next, 'ui', { status: 'no_report' }));
     expect(r.actions).toEqual([resolveOf(PEER, 'ui', 1)]);
     r = step(settlePackage(r.next, 'ui', { status: 'no_report' }));
-    const key = memberFailedKey('build', 0, 1, PEER, 'ui', 'resolve');
-    expect(key).not.toBe(buildKey);
+    const last = r.next.dispatches.at(-1)!.id;
+    const key = packageBlockedKey.dispatch(last);
     expect(r.actions).toEqual([
-      {
-        type: 'open_request',
-        kind: 'member_failed',
-        dedupeKey: key,
-        payload: { phase: 'build', purpose: 'resolve', agentId: PEER, packageKey: 'ui', dispatchId: r.next.dispatches.at(-1)!.id, outcome: 'no_report' },
-        choices: ['retry', 'stop'],
-      },
+      blockedAsk(key, { packageKey: 'ui', cause: 'no_report', purpose: 'resolve', agentId: PEER, dispatchId: last }, choicesFor(PEER)),
     ]);
     r = step(answer(r.next, key, 'retry'));
     expect(r.actions).toEqual([resolveOf(PEER, 'ui', 2)]);
     r = step(settlePackage(r.next, 'ui', { status: 'failed' }));
-    const again = memberFailedKey('build', 0, 2, PEER, 'ui', 'resolve');
-    expect(decide(answer(step(r.next).next, again, 'stop'), settings)).toEqual([
-      { type: 'stop', reason: `Stopped after ${PEER} failed to resolve ui` },
-    ]);
+    const again = packageBlockedKey.dispatch(r.next.dispatches.at(-1)!.id);
+    expect(decide(answer(step(r.next).next, again, 'stop'), settings)).toEqual([{ type: 'stop', reason: 'Stopped over package ui' }]);
   });
 
-  it('leaves a package whose merge could not be started or committed to the person asked about it', () => {
-    const begin = building([pkg('ui', PEER, [], 'conflicted')], { packageOps: { 'begin_resolve:0:0:ui': 'failed' } });
-    expect(decide(begin, settings)).toEqual([]);
+  it('reassigns a package mid-resolve: the merge is set aside and the new owner builds it again from its branch', () => {
+    let s = resolving(building([pkg('api', LEAD, [], 'integrated'), pkg('ui', PEER, [], 'conflicted')], { integrationHead: 'i1' }), 'ui');
+    s = step(s).next;
+    let r = step(settlePackage(s, 'ui', { status: 'failed' }));
+    r = step(answer(r.next, packageBlockedKey.dispatch(r.next.dispatches.at(-1)!.id), `reassign:${THIRD}`));
+    expect(r.actions).toEqual([parkOp('ui')]);
+    r = step(opDone(r.next, 'park_package:0:0:ui', 'resolving'));
+    expect(r.actions).toEqual([{ type: 'reassign_package', packageKey: 'ui', agentId: THIRD }]);
+    r = step(r.next);
+    expect(r.actions).toEqual([{ type: 'package_op', kind: 'branch_package', packageKey: 'ui', opKey: 'branch_package:0:1:ui', startCommit: BASE }]);
+    r = step(opDone(r.next, 'branch_package:0:1:ui', 'branched'));
+    expect(r.actions).toEqual([buildOf(THIRD, 'ui')]);
+  });
+
+  it('asks about a package whose merge could not be started or committed', () => {
+    const begin = building([pkg('ui', PEER, [], 'conflicted')], {
+      packageOps: { 'begin_resolve:0:0:ui': 'failed' },
+      opFailedAtMs: { 'begin_resolve:0:0:ui': 1 },
+    });
+    expect(decide(begin, settings)).toMatchObject([{ kind: 'package_blocked', payload: { operation: 'begin_resolve' } }]);
     let s = resolving(building([pkg('ui', PEER, [], 'conflicted')]), 'ui');
     s = step(s).next;
     s = step(settlePackage(s, 'ui', reported())).next;
     s.packageOps['finish_resolve:0:0:ui'] = 'failed';
-    expect(decide(s, settings)).toEqual([]);
+    s.opFailedAtMs['finish_resolve:0:0:ui'] = 2;
+    expect(decide(s, settings)).toMatchObject([{ kind: 'package_blocked', payload: { operation: 'finish_resolve' } }]);
   });
 });
 
@@ -938,5 +1109,79 @@ describe('workshop engine: missing reports and failures', () => {
     s = settle(s, PEER, reported());
     s = settle(settle(s, LEAD, reported()), THIRD, reported());
     expect(step(s).actions).toMatchObject([{ type: 'transition', to: 'plan' }]);
+  });
+});
+
+describe('workshop engine: quarantined worktrees', () => {
+  const quarantine = (overrides: Partial<QuarantineView> = {}): QuarantineView => ({
+    workspaceId: 'w-peer',
+    agentId: PEER,
+    runId: 'run-1',
+    dispatchId: null,
+    readOnly: false,
+    canDiscard: true,
+    awaitingRetry: false,
+    ...overrides,
+  });
+
+  it("puts a read-only member's worktree back on its own, or re-reads it without a before-state", () => {
+    const s = workshop({ quarantines: [quarantine({ readOnly: true })] });
+    const r = step(s);
+    expect(r.actions).toContainEqual({ type: 'recover_worktree', kind: 'reset_to_before', workspaceId: 'w-peer', runId: 'run-1', opKey: 'reset:run-1' });
+    expect(r.actions.filter((a) => a.type === 'open_request')).toEqual([]);
+    expect(decide(workshop({ quarantines: [quarantine({ readOnly: true, canDiscard: false })] }), settings)).toContainEqual({
+      type: 'recover_worktree',
+      kind: 'reconcile_worktree',
+      workspaceId: 'w-peer',
+      runId: 'run-1',
+      opKey: 'reconcile:run-1',
+    });
+  });
+
+  it("leaves a worktree whose interrupted run waits on its retry request to that request", () => {
+    const s = building([pkg('api', PEER, [], 'branched')], { quarantines: [quarantine({ awaitingRetry: true })] });
+    expect(decide(s, settings)).toEqual([]);
+  });
+
+  it("asks a person about a writing member's worktree and holds the package until it is decided", () => {
+    let r = step(building([pkg('api', PEER, [], 'branched'), pkg('docs', PEER)]));
+    const built = settlePackage(r.next, 'api', reported());
+    const q = quarantine({ dispatchId: built.dispatches[0]!.id });
+    r = step({ ...built, quarantines: [q] });
+    const key = workspaceRecoveryKey(q);
+    // No checkpoint and no next package while the worktree is held.
+    expect(r.actions).toEqual([
+      {
+        type: 'open_request',
+        kind: 'workspace_recovery',
+        dedupeKey: key,
+        payload: { workspaceId: 'w-peer', agentId: PEER, runId: 'run-1', dispatchId: q.dispatchId },
+        choices: ['keep', 'discard', 'stop'],
+      },
+    ]);
+    expect(decide(r.next, settings)).toEqual([]);
+
+    // Keep: the worktree is re-read as it is, then the package goes on from the report.
+    let kept = step(answer(r.next, key, 'keep'));
+    expect(kept.actions).toEqual([{ type: 'recover_worktree', kind: 'reconcile_worktree', workspaceId: 'w-peer', runId: 'run-1', opKey: 'reconcile:run-1' }]);
+    expect(decide(kept.next, settings)).toEqual([]);
+    kept = step({ ...kept.next, quarantines: [] });
+    expect(kept.actions).toEqual([checkpointOp('api')]);
+
+    // Discard: the worktree goes back to the run's before-state, and the package is built again.
+    let thrown = step(answer(r.next, key, 'discard'));
+    expect(thrown.actions).toEqual([{ type: 'recover_worktree', kind: 'reset_to_before', workspaceId: 'w-peer', runId: 'run-1', opKey: 'reset:run-1' }]);
+    thrown = step({ ...thrown.next, quarantines: [] });
+    expect(thrown.actions).toEqual([buildOf(PEER, 'api', 1)]);
+
+    expect(decide(answer(r.next, key, 'stop'), settings)).toEqual([{ type: 'stop', reason: 'Stopped over a quarantined worktree' }]);
+  });
+
+  it('offers no discard without a before-state, and asks only once per incident', () => {
+    const s = building([pkg('api', PEER, [], 'branched')], { quarantines: [quarantine({ canDiscard: false })] });
+    const r = step(s);
+    expect(r.actions).toMatchObject([{ kind: 'workspace_recovery', choices: ['keep', 'stop'] }]);
+    // A discard answer for a worktree with nothing to go back to does nothing.
+    expect(decide(answer(r.next, workspaceRecoveryKey(quarantine()), 'discard'), settings)).toEqual([]);
   });
 });
