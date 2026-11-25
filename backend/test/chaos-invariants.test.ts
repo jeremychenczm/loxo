@@ -717,6 +717,28 @@ describe('chaos invariant checker', () => {
     const handedOff = await run(tk, ak, { status: 'cancelled', stop_reason: 'handoff' });
     await run(tk, ak, { parent_run_id: handedOff });
 
+    // Asked again on a worktree its first turn left dirty: unchanged since it started, so retrying is safe.
+    const tr = await task();
+    const ar = await agent();
+    const member = await workspace(tr, 'ready', 'member');
+    const captured = (runId: string, kind: string, fingerprint: string, changedFiles: number, treeId: string | null = null) =>
+      insert('change_snapshots', {
+        run_id: runId,
+        workspace_id: member,
+        kind,
+        before_head: 'h',
+        after_head: 'h',
+        change_fingerprint: fingerprint,
+        changed_files: changedFiles,
+        tree_id: treeId,
+      });
+    await captured(await run(tr, ar, { workspace_id: member }), 'run', 'dirty', 1, 'tree-dirty');
+    const reasked = await run(tr, ar, { ...lost, recovery_class: 'retry', workspace_id: member, before_tree: 'tree-dirty' });
+    await captured(reasked, 'recovery', 'dirty', 1);
+    // The same start, but the run went on to change the worktree.
+    const reaskedEdited = await run(tr, ar, { ...lost, recovery_class: 'retry', workspace_id: member, before_tree: 'tree-dirty' });
+    await captured(reaskedEdited, 'recovery', 'dirtier', 2);
+
     // A platform operation runs again without anyone's answer, as the same operation and within the cap.
     const tp = await task();
     const op = await platformOp(tp);
@@ -726,7 +748,7 @@ describe('chaos invariant checker', () => {
     const tooMany = await platformRun(tp, op, { parent_run_id: failedOnce, attempt: 4 });
 
     expect(found(await check('INV-6'))).toEqual(
-      [talked, edited, notKnown, submitted, replay, overCap, forked, unasked, otherOp, tooMany, failedOnce]
+      [talked, edited, reaskedEdited, notKnown, submitted, replay, overCap, forked, unasked, otherOp, tooMany, failedOnce]
         .map((id) => `INV-6 ${id}`)
         .sort()
     );

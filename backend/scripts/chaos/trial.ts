@@ -388,7 +388,7 @@ export async function runTrial(spec: TrialSpec, options: TrialOptions = {}): Pro
         if (Date.now() > deadline || first.hasExited()) throw new Error('the agent never started its turn');
         await sleep(50);
       }
-      const delay = Math.round(300 + seededRandom(spec.seed)() * (kind.durationMs - 1_000));
+      const delay = Math.round(300 + seededRandom(spec.seed)() * ((kind.faultWindowMs ?? kind.durationMs) - 1_000));
       result.killDelayMs = delay;
       await sleep(delay);
     }

@@ -205,8 +205,10 @@ const unattendedInterruptions: Check = async ({ db }) => {
  * are retried automatically, within the attempt cap; a run that may have
  * written is never run again without a person's answer, unless its live
  * owner handed it off (stopped it, captured it, and queued the follow-up in
- * one fenced transaction). "As it was" reads the recovery snapshot, so
- * trials start from a clean worktree.
+ * one fenced transaction). "As it was" reads the recovery snapshot against
+ * where the run started: a clean worktree, or the state an earlier capture
+ * recorded for the tree the run pinned when it started (a member asked
+ * again works on what their first turn left).
  */
 const unsafeRetries: Check = async ({ db, maxAttempts }) => {
   const out: Violation[] = [];
@@ -221,7 +223,9 @@ const unsafeRetries: Check = async ({ db, maxAttempts }) => {
        EXISTS (SELECT 1 FROM control_plane_requests c WHERE c.run_id = r.id)
        OR EXISTS (SELECT 1 FROM turns t WHERE t.run_id = r.id)
        OR EXISTS (SELECT 1 FROM change_snapshots s WHERE s.run_id = r.id AND s.kind = 'run')
-       OR EXISTS (SELECT 1 FROM change_snapshots s WHERE s.run_id = r.id AND s.kind = 'recovery' AND s.changed_files > 0))`
+       OR EXISTS (SELECT 1 FROM change_snapshots s WHERE s.run_id = r.id AND s.kind = 'recovery' AND s.changed_files > 0
+         AND NOT EXISTS (SELECT 1 FROM change_snapshots e
+           WHERE e.workspace_id = s.workspace_id AND e.tree_id = r.before_tree AND e.change_fingerprint = s.change_fingerprint)))`
   );
   for (const r of dirtyRetries) out.push({ invariant: 'INV-6', subject: r.id, detail: `classed retry but ${r.reason}` });
 

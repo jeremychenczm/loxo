@@ -27,8 +27,14 @@ export interface RunKindSpec {
   checks?: { name: string; command: string }[];
   /** Start a workshop with this many members instead of waking a single agent. */
   members?: number;
-  /** About how long the kind's runs play, for the trial's check time and its kill window. */
+  /** About how long the kind's runs play, for the trial's check time and, by default, its kill window. */
   durationMs: number;
+  /**
+   * How long after the agent first starts a random kill or stop may land.
+   * A kind asked again for its report ends its first turn well before its
+   * duration, and a stop between two turns has nothing to hand off.
+   */
+  faultWindowMs?: number;
   /** `tag` keeps timeline entries unique per trial. */
   scenario(tag: string): Scenario;
 }
@@ -52,6 +58,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   read: {
     repository: false,
     durationMs: 2 * DURATION_MS + 2_000,
+    faultWindowMs: DURATION_MS,
     scenario: () =>
       turn([
         { say: 'Reading the brief. ' },
@@ -65,6 +72,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   comment: {
     repository: false,
     durationMs: 2 * DURATION_MS + 2_000,
+    faultWindowMs: DURATION_MS,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },
@@ -77,6 +85,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   submit: {
     repository: false,
     durationMs: DURATION_MS + 2_000,
+    faultWindowMs: DURATION_MS,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },
@@ -89,6 +98,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   'edit-clean': {
     repository: true,
     durationMs: 2 * DURATION_MS + 4_000,
+    faultWindowMs: DURATION_MS,
     scenario: () => turn([{ sleep: 3_000 }, { say: 'Looked around; nothing to edit.' }, { sleep: 3_000 }]),
   },
   // After the platform runs: both members explore at once, the lead plans, the other member approves,
@@ -125,6 +135,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   'edit-dirty': {
     repository: true,
     durationMs: 2 * DURATION_MS + 4_000,
+    faultWindowMs: DURATION_MS,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },
