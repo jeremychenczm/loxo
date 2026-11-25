@@ -85,12 +85,13 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   },
   // After the platform runs: both members explore at once, the lead plans, the other member approves,
   // and the lead builds the plan's one package, which the platform branches before and checkpoints and
-  // merges after; the platform then takes the candidate and both members verify it, each on it in their
-  // own worktree. Each turn calls every report tool, and only its phase's is offered.
+  // merges after; the platform then takes the candidate, both members verify it and sign it, each on it
+  // in their own worktree, and it waits on a person's approval. Each turn calls every report tool, and
+  // only its phase's is offered.
   workshop: {
     repository: true,
     members: 2,
-    durationMs: 5 * DURATION_MS + 8_000,
+    durationMs: 6 * DURATION_MS + 10_000,
     scenario: (tag) =>
       turn([
         { say: 'Looking around the repository. ' },
@@ -100,6 +101,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
         { mcp: { tool: 'submit_plan_review', args: { verdict: 'approve' } } },
         { mcp: { tool: 'submit_result', args: { summary: `Built ${tag}` } } },
         { mcp: { tool: 'submit_verification', args: { summary: `Verified ${tag}` } } },
+        { mcp: { tool: 'submit_sign_off', args: { decision: 'sign' } } },
         { sleep: 3_000 },
         { say: 'Reported.' },
         { sleep: 1_500 },

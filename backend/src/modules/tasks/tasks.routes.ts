@@ -27,7 +27,7 @@ import {
   updateTask,
 } from './tasks.service';
 import { addHumanTurn, listTurns } from './turns.service';
-import { startWorkshop } from '../workshop/workshop.service';
+import { startWorkshop, stopWorkshop } from '../workshop/workshop.service';
 
 export const tasksRouter = Router();
 tasksRouter.use(requireAuth);
@@ -82,7 +82,7 @@ tasksRouter.post('/:id/workspaces/:workspaceId/reconcile', async (req: AuthedReq
 
 tasksRouter.post('/:id/workspace/merge', async (req: AuthedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
+    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
     res.json(
       await finalizeTaskWorkspace(req.auth!.userId, String(req.params.id), {
         action: 'merge',
@@ -96,7 +96,7 @@ tasksRouter.post('/:id/workspace/merge', async (req: AuthedRequest, res, next) =
 
 tasksRouter.post('/:id/workspace/keep-branch', async (req: AuthedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
+    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
     res.json(
       await finalizeTaskWorkspace(req.auth!.userId, String(req.params.id), {
         action: 'keep_branch',
@@ -110,7 +110,7 @@ tasksRouter.post('/:id/workspace/keep-branch', async (req: AuthedRequest, res, n
 
 tasksRouter.post('/:id/workspace/abandon', async (req: AuthedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
+    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
     res.json(
       await abandonTaskWorkspace(req.auth!.userId, String(req.params.id), {
         confirmDiscard: req.body?.confirmDiscard === true,
@@ -228,6 +228,22 @@ tasksRouter.post('/:id/start', async (req: AuthedRequest, res, next) => {
   }
 });
 
+tasksRouter.post('/:id/stop', async (req: AuthedRequest, res, next) => {
+  try {
+    const task = await stopWorkshop(req.auth!.userId, String(req.params.id));
+    res.json({ task: await toTaskView(task) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** A workshop delivers through its own approval request; the legacy merge and approval endpoints are not for it. */
+function refuseWorkshop(task: { playbook: string }): void {
+  if (task.playbook !== 'legacy') {
+    throw conflict('workshop_task', 'A workshop is approved and merged through its approval request, or stopped');
+  }
+}
+
 tasksRouter.post('/:id/wake', async (req: AuthedRequest, res, next) => {
   try {
     const schema = z.object({ reason: z.string().trim().max(2000).optional() });
@@ -294,6 +310,7 @@ tasksRouter.post('/:id/approvals', async (req: AuthedRequest, res, next) => {
     if (!parsed.success) {
       throw badRequest('invalid_input', 'An approval needs a decision and a comment');
     }
+    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
     const approval = await recordApproval(req.auth!.userId, String(req.params.id), parsed.data);
     res.status(201).json({ approval });
   } catch (error) {

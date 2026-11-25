@@ -60,6 +60,26 @@ export async function startWorkshop(userId: string, taskId: string): Promise<Tas
   return task!;
 }
 
+/** Stops a workshop that is under way, at a person's word; its running members are told to stop. */
+export async function stopWorkshop(userId: string, taskId: string): Promise<Task> {
+  await db.transaction(async (tx) => {
+    const [task] = await tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
+      .for('update');
+    if (!task) throw notFound('Task not found');
+    if (task.playbook === 'legacy') throw conflict('not_a_workshop', 'This task is not a workshop');
+    if (task.phase === null) throw conflict('workshop_not_started', 'This workshop has not started');
+    if (task.phase === 'done' || task.phase === 'stopped') throw conflict('workshop_finished', 'This workshop has already ended');
+    await stopWorkshopWithin(tx, task, { stoppedBy: userId });
+    await tx.update(tasks).set({ advancePending: true }).where(eq(tasks.id, task.id));
+  });
+  await advanceTask(taskId);
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  return task!;
+}
+
 /**
  * Runs inside the transaction that answers a request the engine opened: the
  * task row is locked first (the system-wide order is task before request),

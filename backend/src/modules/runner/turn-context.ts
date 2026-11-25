@@ -187,6 +187,11 @@ const PHASE_GUIDANCE: Partial<Record<WorkshopPhase, string[]>> = {
     'Make the change in your worktree. No placeholders and no descriptions of work you did not do.',
     'Finish by calling submit_result with a concise report of how you fixed each finding. If you cannot, call submit_result with outcome blocked and say why.',
   ],
+  sign_off: [
+    "Sign-off phase. Decide on your own whether the candidate below is ready to deliver; you will not see the other members' decisions until everyone has decided.",
+    'Your worktree is on the candidate. Sign only if you would ship it as it is: it meets the brief, the checks pass, and every finding below was fixed or rightly rejected. A person approves and merges it after every member signs.',
+    'Finish by calling submit_sign_off once. Refuse with the finding you stand on, cited by id or raised new; it goes back to triage.',
+  ],
 };
 
 /** A resolve runs inside Build, on the member's own package branch. */
@@ -300,6 +305,13 @@ export function formatMaterials(materials: WorkshopMaterials): string {
   if (materials.review) parts.push(formatReview(materials.review));
   if (materials.plan) parts.push(formatPlan(materials.plan));
   if (materials.package) parts.push(formatPackage(materials.package));
+  if (materials.known) {
+    parts.push(
+      materials.known.length
+        ? ['Findings so far, and what became of them:', ...materials.known.map(formatFinding)].join('\n')
+        : 'No findings were raised.'
+    );
+  }
   if (materials.findings) {
     const heading = materials.package ? 'Findings to fix:' : 'Open findings to decide:';
     parts.push([heading, ...materials.findings.map(formatFinding)].join('\n'));

@@ -31,6 +31,7 @@ import { localGitDriver } from './local-git-driver';
 import {
   GitDriverError,
   type BaseDriftReport,
+  type MergeOutcome,
   type WorkingTreeSnapshot,
 } from './workspace.types';
 
@@ -942,6 +943,37 @@ export async function finalizeTaskWorkspace(
     await abandonMergeLock(lock);
     await updateWorkspace(workspace.id, { status: 'error', lastError: outcome.error });
     throw conflict('merge_recovery_failed', outcome.error);
+  } finally {
+    if (releaseLock) await releaseMergeLock(lock);
+  }
+}
+
+/**
+ * Merges a worktree's branch into `baseRef` in the primary checkout under
+ * the repository merge lock, recovering a provably stale lock first. Used to
+ * deliver a workshop's approved candidate; the caller has checked that the
+ * branch is at the candidate and that the base is in its history.
+ */
+export async function mergeIntoBase(workspace: Workspace, baseRef: string, message: string): Promise<MergeOutcome> {
+  let repository = await findRepository(workspace.userId, workspace.repositoryId);
+  if (!repository) throw conflict('repository_removed', 'The task repository was removed');
+  if (repository.activeMergeWorkspaceId) repository = await recoverStaleMergeLock(workspace.userId, repository);
+  const checkout = await localGitDriver.inspectPrimaryCheckout(repository.rootPath);
+  const lock = await acquireMergeLock(repository, workspace, checkout.head);
+  let releaseLock = true;
+  try {
+    const outcome = await localGitDriver.mergeWorkspace({
+      repositoryRoot: repository.rootPath,
+      baseRef,
+      branchName: branchOf(workspace),
+      message,
+    });
+    if (outcome.result === 'abort_failed') {
+      // Kept for manual recovery evidence, as finalization does.
+      releaseLock = false;
+      await abandonMergeLock(lock);
+    }
+    return outcome;
   } finally {
     if (releaseLock) await releaseMergeLock(lock);
   }

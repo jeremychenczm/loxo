@@ -15,6 +15,8 @@ import {
 import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { findRepository, getWorkspace } from '../code-workspaces/workspace.service';
 import { recordCandidate, runChecks } from './checks';
+import { PLATFORM_IDENTITY } from './platform-identity';
+import { mergeCandidate } from './delivery';
 import { conflictFilesOf } from './conflicts';
 import type { PlatformOpHandler } from './platform-ops';
 
@@ -25,8 +27,7 @@ import type { PlatformOpHandler } from './platform-ops';
  * fenced transaction that settles the run.
  */
 
-/** Who platform commits are made as; never the repository's own git config. */
-export const PLATFORM_IDENTITY = { name: 'Loxo', email: 'platform@loxo.local' } as const;
+export { PLATFORM_IDENTITY };
 
 /** What an operation saw of its worktree, applied to the row when its run settles. */
 export interface WorktreeObservation {
@@ -324,6 +325,7 @@ export const BUILT_IN_PLATFORM_OPS: Readonly<Record<string, PlatformOpHandler>> 
   park_package: parkPackage,
   record_candidate: recordCandidate,
   checkout_candidate: checkoutCandidate,
+  merge_candidate: mergeCandidate,
   run_checks: runChecks,
   reset_to_before: resetToBefore,
   reconcile_worktree: reconcileWorktree,

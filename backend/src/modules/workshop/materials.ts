@@ -112,6 +112,8 @@ export interface WorkshopMaterials {
   review?: ReviewMaterial;
   /** Triage: the findings waiting on a decision. Fix: the findings the package fixes. */
   findings?: FindingMaterial[];
+  /** Sign-off: every finding raised so far, and what became of it. */
+  known?: FindingMaterial[];
 }
 
 type NameOf = (agentId: string | null) => string;
@@ -143,6 +145,14 @@ export async function phaseMaterials(dispatch: Dispatch, nameOf: NameOf, ex: Exe
         .where(and(eq(findings.taskId, dispatch.taskId), eq(findings.status, 'open')))
         .orderBy(asc(findings.createdAt), asc(findings.ordinal));
       return { ...(await candidateMaterial(dispatch.taskId, ex)), findings: open.map((f) => findingMaterial(f, nameOf)) };
+    }
+    case 'sign_off': {
+      const all = await ex
+        .select()
+        .from(findings)
+        .where(eq(findings.taskId, dispatch.taskId))
+        .orderBy(asc(findings.createdAt), asc(findings.ordinal));
+      return { ...(await candidateMaterial(dispatch.taskId, ex)), known: all.map((f) => findingMaterial(f, nameOf)) };
     }
     case 'build':
     case 'fix': {

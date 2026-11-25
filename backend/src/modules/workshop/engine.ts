@@ -115,6 +115,8 @@ export interface FindingView {
   status: FindingStatus;
   authorAgentId: string | null;
   dispatchId: string | null;
+  /** The person's request for changes that raised it. */
+  requestId: string | null;
 }
 
 /** Fix cycles before a person is asked whether to go on. */
@@ -129,6 +131,14 @@ export function checkoutCandidateKey(candidateId: string, agentId: string): stri
 
 export function fixLimitKey(cycle: number): string {
   return `fix_limit:${cycle}`;
+}
+
+export function approvalKey(candidateId: string): string {
+  return `approval:${candidateId}`;
+}
+
+export function mergeKey(candidateId: string): string {
+  return `merge_candidate:${candidateId}`;
 }
 
 /**
@@ -289,6 +299,11 @@ export type Action =
   | { type: 'apply_triage'; dispatchId: string }
   | { type: 'plan_fixes'; cycle: number }
   | { type: 'close_fixes'; cycle: number }
+  | { type: 'reopen_findings'; findingIds: string[] }
+  | { type: 'record_signoffs'; candidateId: string; dispatchIds: string[] }
+  | { type: 'record_approval'; candidateId: string; requestId: string }
+  | { type: 'record_person_finding'; requestId: string; candidateId: string | null }
+  | { type: 'merge_candidate'; candidateId: string; opKey: string }
   | { type: 'reassign_package'; packageKey: string; agentId: string }
   | { type: 'skip_package'; packageKey: string }
   | { type: 'transition'; from: WorkshopPhase | null; to: WorkshopPhase; cycle: number; round: number; cause: Record<string, unknown> }
@@ -345,6 +360,8 @@ export function decide(state: WorkshopState, settings: EngineSettings): Action[]
   const recovery = decideQuarantines(state);
   if (recovery.stop) return [recovery.stop];
   if (state.phase === 'check') return [...recovery.actions, ...decideCheck(state)];
+  if (state.phase === 'approval') return [...recovery.actions, ...decideApproval(state)];
+  if (state.phase === 'merge') return [...recovery.actions, ...decideMerge(state)];
   const spec = agentPhase(state.phase);
   // Platform phases (approval, merge) arrive with their steps.
   if (!spec) return recovery.actions;
@@ -624,10 +641,94 @@ function exitAgentPhase(
       return exitVerify(state, spec);
     case 'triage':
       return exitTriage(state, spec);
+    case 'sign_off':
+      return exitSignOff(state, spec);
     default:
-      // Exits from sign-off onward arrive with their steps.
       return [];
   }
+}
+
+/**
+ * Every member signs the same candidate, or the refusals go back to triage
+ * with the findings they stand on: raised ones written, cited ones opened
+ * again. Signed, it waits on a person's approval.
+ */
+function exitSignOff(state: WorkshopState, spec: AgentPhaseSpec): Action[] {
+  const slots = participantsOf(state, spec).flatMap((agentId) => {
+    const slot = slotOf(state, spec, agentId);
+    return slot?.status === 'reported' ? [slot] : [];
+  });
+  const refusals = slots.filter((d) => d.report?.decision === 'refuse');
+  if (refusals.length > 0) {
+    const actions: Action[] = [];
+    const pending = unrecorded(state, spec);
+    if (pending.length > 0) actions.push({ type: 'record_findings', dispatchIds: pending });
+    const cited = refusals
+      .map((d) => d.report?.finding)
+      .filter((id): id is string => typeof id === 'string' && state.findings.some((f) => f.id === id && f.status !== 'open'));
+    if (cited.length > 0) actions.push({ type: 'reopen_findings', findingIds: [...new Set(cited)] });
+    actions.push(transition(state, 'triage', nextRound(state), { settled: 'sign_off', refusals: refusals.length }));
+    return actions;
+  }
+  const candidate = state.candidate;
+  const signatures: Action[] = candidate ? [{ type: 'record_signoffs', candidateId: candidate.id, dispatchIds: slots.map((d) => d.id) }] : [];
+  return [...signatures, transition(state, 'approval', nextRound(state), { settled: 'sign_off', signed: slots.length })];
+}
+
+/**
+ * A person approves the candidate, asks for changes (a finding the owners
+ * fix), or stops. The approval is pinned to the candidate, and a candidate
+ * found void goes back to Check. Without a repository there is no candidate:
+ * the person approves the members' reports, and the workshop is done.
+ */
+function decideApproval(state: WorkshopState): Action[] {
+  const c = state.hasRepository ? state.candidate : null;
+  if (state.hasRepository && (!c || c.status === 'void')) {
+    return [transition(state, 'check', nextRound(state), { settled: 'approval', candidate: 'void' })];
+  }
+  const key = approvalKey(c ? c.id : `cycle-${state.cycle}-${state.round}`);
+  const request = requestFor(state, key);
+  if (!request) {
+    const knownIssues = state.findings.filter((f) => f.status === 'accepted').length;
+    return [
+      {
+        type: 'open_request',
+        kind: 'approval',
+        dedupeKey: key,
+        payload: c ? { candidateId: c.id, version: c.version, status: c.status, knownIssues } : { knownIssues },
+        choices: ['approve', 'request_changes', 'stop'],
+      },
+    ];
+  }
+  if (request.status !== 'answered') return [];
+  const choice = choiceOf(request);
+  if (choice === 'approve' && !c) return [transition(state, 'done', state.round, { settled: 'approval', approval: request.id })];
+  if (choice === 'approve' && c) {
+    return [
+      { type: 'record_approval', candidateId: c.id, requestId: request.id },
+      transition(state, 'merge', nextRound(state), { settled: 'approval', candidate: c.version, approval: request.id }),
+    ];
+  }
+  if (choice === 'request_changes') {
+    if (!state.findings.some((f) => f.requestId === request.id)) {
+      return [{ type: 'record_person_finding', requestId: request.id, candidateId: c?.id ?? null }];
+    }
+    return toFix(state, { settled: 'approval', changesRequested: request.id });
+  }
+  return choice === 'stop' ? [{ type: 'stop', reason: 'Stopped at approval' }] : [];
+}
+
+/**
+ * The platform merges the approved candidate into the base branch. A
+ * candidate the integration branch moved on from, or whose base moved and
+ * was brought in, is void and goes back to Check.
+ */
+function decideMerge(state: WorkshopState): Action[] {
+  const c = state.candidate;
+  if (c?.status === 'merged') return [transition(state, 'done', state.round, { settled: 'merge', candidate: c.version })];
+  if (!c || c.status === 'void') return [transition(state, 'check', nextRound(state), { settled: 'merge', candidate: 'void' })];
+  const opKey = mergeKey(c.id);
+  return state.packageOps[opKey] ? [] : [{ type: 'merge_candidate', candidateId: c.id, opKey }];
 }
 
 /** The reported dispatches of the phase instance whose findings are not all written yet. */

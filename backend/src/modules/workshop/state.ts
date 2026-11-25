@@ -109,6 +109,7 @@ async function packageOpsOf(
           'record_candidate',
           'run_checks',
           'checkout_candidate',
+          'merge_candidate',
         ])
       )
     );
@@ -296,6 +297,7 @@ export async function loadWorkshopState(tx: Tx, task: Task): Promise<WorkshopSta
       status: f.status,
       authorAgentId: f.authorAgentId,
       dispatchId: f.dispatchId,
+      requestId: f.requestId,
     })),
     baseCommit: snapshot?.baseCommit ?? null,
     integrationHead: await integrationHeadOf(tx, task),

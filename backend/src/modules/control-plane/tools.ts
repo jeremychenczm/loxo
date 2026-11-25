@@ -352,7 +352,7 @@ export async function submitDispatchReport(
   const context =
     tool === 'submit_plan'
       ? { members: await activeMembers(dispatch.taskId) }
-      : tool === 'submit_verification' || tool === 'submit_triage'
+      : tool === 'submit_verification' || tool === 'submit_triage' || tool === 'submit_sign_off'
         ? await findingContext(dispatch.taskId)
         : undefined;
   const parsed = parseReport(tool, report, context);
@@ -365,11 +365,13 @@ async function findingContext(taskId: string): Promise<ReportContext> {
     .select({ key: workPackages.key })
     .from(workPackages)
     .where(and(eq(workPackages.taskId, taskId), eq(workPackages.cycle, 0)));
-  const open = await db
-    .select({ id: findings.id })
-    .from(findings)
-    .where(and(eq(findings.taskId, taskId), eq(findings.status, 'open')));
-  return { members: [], packageKeys: packages.map((p) => p.key), openFindings: open.map((f) => f.id) };
+  const all = await db.select({ id: findings.id, status: findings.status }).from(findings).where(eq(findings.taskId, taskId));
+  return {
+    members: [],
+    packageKeys: packages.map((p) => p.key),
+    openFindings: all.filter((f) => f.status === 'open').map((f) => f.id),
+    taskFindings: all.map((f) => f.id),
+  };
 }
 
 /** A workshop run reports only through its dispatch's phase tool. */
@@ -722,5 +724,29 @@ const TOOL_DEFS: Record<
       additionalProperties: false,
     },
     execute: async (ctx, args) => JSON.stringify(await submitDispatchReport(ctx, 'submit_triage', args)),
+  },
+  submit_sign_off: {
+    parameters: {
+      type: 'object',
+      properties: {
+        decision: { type: 'string', enum: ['sign', 'refuse'] },
+        finding: { type: 'string' },
+        raise: {
+          type: 'object',
+          properties: {
+            package: { type: 'string' },
+            severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+            title: { type: 'string' },
+            body: { type: 'string' },
+          },
+          required: ['severity', 'title', 'body'],
+          additionalProperties: false,
+        },
+        comments: { type: 'string' },
+      },
+      required: ['decision'],
+      additionalProperties: false,
+    },
+    execute: async (ctx, args) => JSON.stringify(await submitDispatchReport(ctx, 'submit_sign_off', args)),
   },
 };

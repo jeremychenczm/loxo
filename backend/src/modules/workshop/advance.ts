@@ -6,6 +6,7 @@ import { db, type Tx } from '../../db/client';
 import { canonicalJson } from '../../lib/canonical-json';
 import {
   agents,
+  approvals,
   candidates,
   dispatchReports,
   dispatches,
@@ -13,6 +14,7 @@ import {
   humanRequests,
   phaseTransitions,
   platformOps,
+  signoffs,
   taskMembers,
   tasks,
   workPackages,
@@ -398,6 +400,76 @@ async function applyAction(tx: Tx, task: Task, action: Action, queued: Run[]): P
     case 'close_fixes':
       await closeFixes(tx, task, action.cycle);
       return;
+    case 'reopen_findings':
+      // A refusal stands on these; triage decides them again.
+      await tx
+        .update(findings)
+        .set({ status: 'open', triageReason: null, updatedAt: new Date() })
+        .where(and(eq(findings.taskId, task.id), inArray(findings.id, action.findingIds)));
+      return;
+    case 'record_signoffs':
+      for (const dispatchId of action.dispatchIds) {
+        const [dispatch] = await tx.select().from(dispatches).where(eq(dispatches.id, dispatchId));
+        if (!dispatch) continue;
+        await tx
+          .insert(signoffs)
+          .values({ taskId: task.id, candidateId: action.candidateId, agentId: dispatch.agentId, dispatchId })
+          .onConflictDoNothing();
+      }
+      return;
+    case 'record_approval': {
+      const [existing] = await tx.select({ id: approvals.id }).from(approvals).where(eq(approvals.candidateId, action.candidateId));
+      if (existing) return;
+      const [request] = await tx.select().from(humanRequests).where(eq(humanRequests.id, action.requestId));
+      const note = typeof request?.answer?.note === 'string' ? request.answer.note : '';
+      await tx.insert(approvals).values({
+        taskId: task.id,
+        userId: task.userId,
+        decision: 'approved',
+        body: note || 'Approved for merge.',
+        candidateId: action.candidateId,
+      });
+      return;
+    }
+    case 'record_person_finding': {
+      const [request] = await tx.select().from(humanRequests).where(eq(humanRequests.id, action.requestId));
+      const note = typeof request?.answer?.note === 'string' ? request.answer.note : '';
+      await tx
+        .insert(findings)
+        .values({
+          taskId: task.id,
+          cycle: task.cycle,
+          candidateId: action.candidateId,
+          source: 'person',
+          requestId: action.requestId,
+          severity: 'major',
+          title: 'Changes requested before approval',
+          body: note || 'A person asked for changes before approving.',
+          // A person's request is not up for triage.
+          status: 'accepted',
+        })
+        .onConflictDoNothing();
+      return;
+    }
+    case 'merge_candidate': {
+      const [integration] = await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(and(eq(workspaces.taskId, task.id), eq(workspaces.kind, 'integration'), LIVE_WORKTREE));
+      if (!integration) throw new Error('The workshop has no integration worktree to deliver');
+      const { run } = await requestPlatformOp(tx, {
+        userId: task.userId,
+        taskId: task.id,
+        opKey: action.opKey,
+        kind: 'merge_candidate',
+        args: { candidateId: action.candidateId },
+        workspaceId: integration.id,
+        phase: 'merge',
+        cycle: task.cycle,
+      });
+      if (run) queued.push(run);
+      return;
+    }
     case 'recover_worktree': {
       // Exempt from the quarantine at admission; settling it releases the worktree.
       const { run } = await requestPlatformOp(tx, {

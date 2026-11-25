@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { HttpError } from '../../http/errors';
-import { explorationShape, planReviewShape, planShape, triageShape, verificationShape } from '../workshop/reports';
+import { explorationShape, planReviewShape, planShape, signOffShape, triageShape, verificationShape } from '../workshop/reports';
 import { describeTool, toolsForRun } from './names';
 import {
   askBlocker,
@@ -130,6 +130,11 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
         break;
       case 'submit_triage':
         server.registerTool(tool, { description, inputSchema: triageShape }, async (args) =>
+          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+        );
+        break;
+      case 'submit_sign_off':
+        server.registerTool(tool, { description, inputSchema: signOffShape }, async (args) =>
           guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;

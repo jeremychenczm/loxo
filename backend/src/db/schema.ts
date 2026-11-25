@@ -709,9 +709,10 @@ export type Integration = typeof integrations.$inferSelect;
 
 /**
  * checking until its checks have run; passed or failed after; void once the
- * integration branch moved on from it outside the workshop's own merges.
+ * integration branch moved on from it, or the base it is merged into did;
+ * merged once it is in the base branch.
  */
-export type CandidateStatus = 'checking' | 'passed' | 'failed' | 'void';
+export type CandidateStatus = 'checking' | 'passed' | 'failed' | 'void' | 'merged';
 
 /**
  * A commit on the integration branch the platform offers as the result: the
@@ -803,6 +804,8 @@ export const findings = pgTable(
     candidateId: uuid('candidate_id').references(() => candidates.id, { onDelete: 'set null' }),
     source: text('source').$type<FindingSource>().notNull(),
     checkRunId: uuid('check_run_id').references(() => checkRuns.id, { onDelete: 'cascade' }),
+    /** The person's request for changes that raised it. */
+    requestId: uuid('request_id').references((): AnyPgColumn => humanRequests.id, { onDelete: 'set null' }),
     /** The dispatch whose report raised it; null for checks and people. */
     dispatchId: uuid('dispatch_id').references(() => dispatches.id, { onDelete: 'set null' }),
     authorAgentId: uuid('author_agent_id').references(() => agents.id, { onDelete: 'set null' }),
@@ -821,11 +824,32 @@ export const findings = pgTable(
   (t) => [
     uniqueIndex('findings_check_run').on(t.checkRunId),
     uniqueIndex('findings_report_item').on(t.dispatchId, t.ordinal),
+    uniqueIndex('findings_request').on(t.requestId),
     index('findings_task_status').on(t.taskId, t.status),
   ]
 );
 
 export type Finding = typeof findings.$inferSelect;
+
+/** A member's signature on a candidate; one per member and candidate. */
+export const signoffs = pgTable(
+  'signoffs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    candidateId: uuid('candidate_id')
+      .notNull()
+      .references(() => candidates.id, { onDelete: 'cascade' }),
+    agentId: uuid('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    dispatchId: uuid('dispatch_id').references(() => dispatches.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('signoffs_candidate_agent').on(t.candidateId, t.agentId)]
+);
+
+export type Signoff = typeof signoffs.$inferSelect;
 
 /** Tools whose effect is final for a run: they take effect at most once per run, whatever the arguments. */
 export const TERMINAL_CONTROL_PLANE_TOOLS = [
@@ -972,6 +996,8 @@ export const approvals = pgTable(
     ),
     /** Null for tasks without a repository. */
     fingerprint: text('fingerprint'),
+    /** A workshop approval is pinned to the candidate it approves. */
+    candidateId: uuid('candidate_id').references((): AnyPgColumn => candidates.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('approvals_task_created').on(t.taskId, t.createdAt)]
@@ -1142,7 +1168,8 @@ export type HumanRequestKind =
   | 'plan_dispute'
   | 'package_blocked'
   | 'workspace_recovery'
-  | 'fix_limit';
+  | 'fix_limit'
+  | 'approval';
 
 export type HumanRequestStatus = 'open' | 'answered' | 'expired' | 'cancelled';
 

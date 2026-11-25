@@ -15,7 +15,7 @@ const ADMIN_URL = 'postgres://postgres:postgres@localhost:5434/postgres';
 const CHAOS_ADMIN_URL = 'postgres://postgres:postgres@localhost:5435/postgres';
 const chaosServerUp = await serverReachable(CHAOS_ADMIN_URL);
 
-const ALL: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-16'];
+const ALL: InvariantId[] = ['INV-1', 'INV-2', 'INV-3', 'INV-4', 'INV-5', 'INV-6', 'INV-7', 'INV-8', 'INV-9', 'INV-10', 'INV-13', 'INV-16'];
 const LIMITS = { cycleMs: 1_000, maxAttempts: 3 };
 
 // The schema already refuses some breaches outright; these go so a test can build them.
@@ -276,6 +276,78 @@ describe('chaos invariant checker', () => {
       skip: ['INV-3'],
     });
     expect(violations).toEqual([]);
+  });
+
+  it('INV-13: names a merged candidate that lacks an approval, a signature or passing checks, or whose merge was not it', async () => {
+    /** A workshop of two members whose candidate went in: approved, signed by both, checked, and merged as itself. */
+    const delivered = async (overrides: { approve?: boolean; signers?: number; checks?: string; merged?: string; waived?: boolean } = {}) => {
+      const members = [await agent(), await agent()];
+      counter += 1;
+      const taskId = await insert('tasks', {
+        user_id: userId,
+        number: counter,
+        title: `Delivered ${counter}`,
+        playbook: 'build',
+        snapshot: JSON.stringify({ baseCommit: 'b0', roster: members }),
+      });
+      for (const [i, agentId] of members.entries()) await insert('task_members', { task_id: taskId, agent_id: agentId, position: i });
+      const recorded = await platformOp(taskId, 'record_candidate', 'done');
+      const candidate = await insert('candidates', {
+        task_id: taskId,
+        op_id: recorded,
+        version: 1,
+        cycle: 0,
+        round: 0,
+        commit: 'c1',
+        tree_id: 't1',
+        checks_digest: 'd',
+        status: 'merged',
+      });
+      if (overrides.approve !== false) {
+        await insert('approvals', { task_id: taskId, user_id: userId, decision: 'approved', body: 'ok', candidate_id: candidate });
+      }
+      for (const agentId of members.slice(0, overrides.signers ?? 2)) await insert('signoffs', { task_id: taskId, candidate_id: candidate, agent_id: agentId });
+      const checked = await platformOp(taskId, 'run_checks', 'done');
+      await insert('check_runs', {
+        task_id: taskId,
+        candidate_id: candidate,
+        op_id: checked,
+        name: 'test',
+        command: 'npm test',
+        reuse_key: `k${counter}`,
+        status: overrides.checks ?? 'passed',
+        duration_ms: 1,
+      });
+      if (overrides.waived) {
+        await insert('human_requests', { task_id: taskId, kind: 'fix_limit', status: 'answered', answer: JSON.stringify({ choice: 'sign_off' }) });
+      }
+      counter += 1;
+      await insert('platform_ops', {
+        task_id: taskId,
+        op_key: `merge-${counter}`,
+        kind: 'merge_candidate',
+        status: 'done',
+        args: JSON.stringify({ candidateId: candidate }),
+        result: JSON.stringify({ delivery: { result: 'merged', mergeCommit: 'm1', mergedCommit: overrides.merged ?? 'c1', mergedTree: 't1' } }),
+      });
+      return taskId;
+    };
+    const good = await delivered();
+    const knownIssues = await delivered({ checks: 'failed', waived: true });
+    const unapproved = await delivered({ approve: false });
+    const unsigned = await delivered({ signers: 1 });
+    const failing = await delivered({ checks: 'failed' });
+    const swapped = await delivered({ merged: 'c9' });
+
+    const violations = await check('INV-13');
+    expect(found(violations)).toEqual([`INV-13 ${failing}`, `INV-13 ${swapped}`, `INV-13 ${unapproved}`, `INV-13 ${unsigned}`].sort());
+    expect(violations.map((v) => v.subject)).not.toContain(good);
+    expect(violations.map((v) => v.subject)).not.toContain(knownIssues);
+    const detail = (taskId: string) => violations.find((v) => v.subject === taskId)!.detail;
+    expect(detail(unapproved)).toContain('without an approval pinned to it');
+    expect(detail(unsigned)).toContain('without the signature of');
+    expect(detail(failing)).toContain('1 failed check(s)');
+    expect(detail(swapped)).toContain('brought in c9');
   });
 
   it('INV-16: names a forked or rewritten integration history and packages merged out of dependency order', async () => {

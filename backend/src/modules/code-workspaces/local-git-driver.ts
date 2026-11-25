@@ -816,6 +816,17 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     return { head: line(await runGit(worktreePath, ['rev-parse', 'HEAD'])) };
   }
 
+  /** The commit a local branch points at. */
+  async branchHead(repositoryRoot: string, branch: string): Promise<string> {
+    const ref = assertSafeRefName(branch);
+    return line(await runGit(repositoryRoot, ['rev-parse', '--verify', `refs/heads/${ref}^{commit}`]));
+  }
+
+  /** Whether `ancestor` is in the history of `descendant`. */
+  contains(repositoryRoot: string, ancestor: string, descendant: string): Promise<boolean> {
+    return isAncestor(repositoryRoot, assertCommitId(ancestor), assertCommitId(descendant));
+  }
+
   /** The installed git version, or null when git cannot be run. */
   async gitVersion(): Promise<[number, number, number] | null> {
     const out = await tryGit(process.cwd(), ['--version']);

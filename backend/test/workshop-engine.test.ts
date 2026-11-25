@@ -149,6 +149,7 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
               status: 'open',
               authorAgentId: d.agentId,
               dispatchId: id,
+              requestId: null,
             })
           );
         }
@@ -167,6 +168,18 @@ function apply(state: WorkshopState, actions: Action[]): WorkshopState {
         break;
       case 'close_fixes':
         s.findings = s.findings.map((f) => (f.status === 'accepted' ? { ...f, status: 'fixed' } : f));
+        break;
+      case 'reopen_findings':
+        s.findings = s.findings.map((f) => (a.findingIds.includes(f.id) ? { ...f, status: 'open' } : f));
+        break;
+      case 'record_person_finding':
+        s.findings.push({ id: `p-${a.requestId}`, cycle: s.cycle, source: 'person', status: 'accepted', authorAgentId: null, dispatchId: null, requestId: a.requestId });
+        break;
+      case 'merge_candidate':
+        s.packageOps[a.opKey] = 'wanted';
+        break;
+      case 'record_signoffs':
+      case 'record_approval':
         break;
       case 'reassign_package':
         s.packages = s.packages.map((p) =>
@@ -1299,6 +1312,7 @@ describe('workshop engine: verify, triage and fix', () => {
     status: 'open',
     authorAgentId: PEER,
     dispatchId: null,
+    requestId: null,
     ...overrides,
   });
 
@@ -1429,3 +1443,98 @@ function dispatchView(agentId: string, purpose: DispatchView['purpose'], cycle: 
     waitingOnPerson: false,
   };
 }
+
+describe('workshop engine: sign-off, approval and merge', () => {
+  const candidate: CandidateView = { id: 'c1', version: 1, cycle: 0, round: 0, status: 'passed' };
+  const at = (phase: WorkshopState['phase'], overrides: Partial<WorkshopState> = {}) => {
+    const s = building([pkg('api', LEAD, [], 'integrated')], { phase, round: 2, candidate, integrationHead: 'i1', ...overrides });
+    for (const a of [LEAD, PEER, THIRD]) s.packageOps[`checkout_candidate:c1:${a}`] = 'done';
+    return s;
+  };
+  const signAll = (s: WorkshopState, refuse: Record<string, Record<string, unknown>> = {}) => {
+    let next = step(s).next;
+    for (const a of [LEAD, PEER, THIRD]) next = settle(next, a, reported(refuse[a] ?? { decision: 'sign', finding: null, findings: [], comments: '' }));
+    return next;
+  };
+
+  it('has every member sign the candidate at once, then records the signatures and asks for approval', () => {
+    const r = step(at('sign_off'));
+    expect(r.actions).toEqual(
+      [LEAD, PEER, THIRD].map((agentId) => expect.objectContaining({ type: 'dispatch', phase: 'sign_off', purpose: 'sign_off', agentId, readOnly: true }))
+    );
+    const signed = signAll(at('sign_off'));
+    expect(decide(signed, settings)).toEqual([
+      { type: 'record_signoffs', candidateId: 'c1', dispatchIds: [LEAD, PEER, THIRD].map((a) => dispatchOf(signed, a).id) },
+      { type: 'transition', from: 'sign_off', to: 'approval', cycle: 0, round: 3, cause: { settled: 'sign_off', signed: 3 } },
+    ]);
+  });
+
+  it('sends refusals back to triage: a raised finding is written, a cited one opened again', () => {
+    const raised = { decision: 'refuse', finding: null, findings: [{ package: 'api', severity: 'blocker', title: 'Breaks login', body: 'x' }], comments: '' };
+    const cited = { decision: 'refuse', finding: 'f-old', findings: [], comments: '' };
+    const s = signAll(at('sign_off', { findings: [{ id: 'f-old', cycle: 0, source: 'review', status: 'rejected', authorAgentId: THIRD, dispatchId: null, requestId: null }] }), {
+      [PEER]: raised,
+      [THIRD]: cited,
+    });
+    expect(decide(s, settings)).toEqual([
+      { type: 'record_findings', dispatchIds: [dispatchOf(s, PEER).id] },
+      { type: 'reopen_findings', findingIds: ['f-old'] },
+      { type: 'transition', from: 'sign_off', to: 'triage', cycle: 0, round: 3, cause: { settled: 'sign_off', refusals: 2 } },
+    ]);
+  });
+
+  it('asks a person to approve the candidate, and merges it on approval', () => {
+    let r = step(at('approval'));
+    expect(r.actions).toEqual([
+      {
+        type: 'open_request',
+        kind: 'approval',
+        dedupeKey: 'approval:c1',
+        payload: { candidateId: 'c1', version: 1, status: 'passed', knownIssues: 0 },
+        choices: ['approve', 'request_changes', 'stop'],
+      },
+    ]);
+    expect(decide(r.next, settings)).toEqual([]);
+    const approved = answer(r.next, 'approval:c1', 'approve');
+    const requestId = approved.requests[0]!.id;
+    expect(decide(approved, settings)).toEqual([
+      { type: 'record_approval', candidateId: 'c1', requestId },
+      { type: 'transition', from: 'approval', to: 'merge', cycle: 0, round: 3, cause: { settled: 'approval', candidate: 1, approval: requestId } },
+    ]);
+
+    r = step(at('merge'));
+    expect(r.actions).toEqual([{ type: 'merge_candidate', candidateId: 'c1', opKey: 'merge_candidate:c1' }]);
+    expect(decide(r.next, settings)).toEqual([]);
+    expect(decide({ ...r.next, candidate: { ...candidate, status: 'merged' } }, settings)).toEqual([
+      { type: 'transition', from: 'merge', to: 'done', cycle: 0, round: 2, cause: { settled: 'merge', candidate: 1 } },
+    ]);
+  });
+
+  it('turns a request for changes into an accepted finding and a fix cycle, and stops on request', () => {
+    const r = step(at('approval'));
+    const changes = answer(r.next, 'approval:c1', 'request_changes');
+    const requestId = changes.requests[0]!.id;
+    let next = step(changes);
+    expect(next.actions).toEqual([{ type: 'record_person_finding', requestId, candidateId: 'c1' }]);
+    next = step(next.next);
+    expect(next.actions).toEqual([{ type: 'transition', from: 'approval', to: 'fix', cycle: 1, round: 0, cause: { settled: 'approval', changesRequested: requestId } }]);
+    expect(decide(answer(r.next, 'approval:c1', 'stop'), settings)).toEqual([{ type: 'stop', reason: 'Stopped at approval' }]);
+  });
+
+  it('checks again when the candidate went void before approval or at the merge', () => {
+    const voided = { ...candidate, status: 'void' as const };
+    expect(decide(at('approval', { candidate: voided }), settings)).toEqual([
+      { type: 'transition', from: 'approval', to: 'check', cycle: 0, round: 3, cause: { settled: 'approval', candidate: 'void' } },
+    ]);
+    expect(decide(at('merge', { candidate: voided }), settings)).toEqual([
+      { type: 'transition', from: 'merge', to: 'check', cycle: 0, round: 3, cause: { settled: 'merge', candidate: 'void' } },
+    ]);
+  });
+
+  it('without a repository, approves the reports and is done', () => {
+    const s = workshop({ phase: 'approval', round: 2 });
+    const r = step(s);
+    expect(r.actions).toMatchObject([{ kind: 'approval', dedupeKey: 'approval:cycle-0-2', payload: { knownIssues: 0 } }]);
+    expect(decide(answer(r.next, 'approval:cycle-0-2', 'approve'), settings)).toMatchObject([{ type: 'transition', to: 'done' }]);
+  });
+});

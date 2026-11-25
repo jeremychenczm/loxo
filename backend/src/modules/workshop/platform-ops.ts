@@ -26,6 +26,7 @@ import {
 } from './platform-op-kinds';
 import type { RunLease } from '../ownership/lease';
 import { writeCandidate, writeChecks, type CandidateObservation, type CheckObservation } from './checks';
+import { writeDelivery, type DeliveryObservation } from './delivery';
 import { PACKAGE_OP_KINDS } from './engine';
 import { createQueuedRun, worktreeGateKey } from '../runs/runs.service';
 
@@ -252,6 +253,8 @@ export async function notePlatformRunEnded(
     if (candidate) await writeCandidate(tx, op, candidate);
     const checks = ending.result.checks as CheckObservation[] | undefined;
     if (checks) await writeChecks(tx, op, checks);
+    const delivery = ending.result.delivery as DeliveryObservation | undefined;
+    if (delivery) await writeDelivery(tx, op, delivery);
     return { taskId: op.taskId, retry: null };
   }
   if (run.attempt < config.runMaxAttempts) {
@@ -285,6 +288,7 @@ async function applyWorktreeObservation(tx: Tx, observed: WorktreeObservation): 
       ...(observed.worktreePath ? { worktreePath: observed.worktreePath } : {}),
       ...(observed.currentBranch !== undefined ? { currentBranch: observed.currentBranch } : {}),
       ...(observed.status === 'abandoned' ? { abandonedAt: new Date() } : {}),
+      ...(observed.status === 'merged' ? { mergedAt: new Date() } : {}),
       updatedAt: new Date(),
     })
     .where(eq(workspaces.id, observed.id));
@@ -339,7 +343,8 @@ export async function failPlatformOp(tx: Tx, op: PlatformOp, attempts: number, e
   if (open) return;
   await tx.insert(humanRequests).values({
     taskId: op.taskId,
-    kind: 'engine_error',
+    // A delivery that keeps failing is almost always the base branch moving under it.
+    kind: op.kind === 'merge_candidate' ? 'base_drift' : 'engine_error',
     payload: { operation: op.kind, opKey: op.opKey, error, attempts },
     choices: ['retry', 'stop'],
     dedupeKey,

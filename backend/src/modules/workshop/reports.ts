@@ -119,6 +119,24 @@ export const triageShape = {
   summary: z.string().trim().max(10_000).optional(),
 };
 
+/** submit_sign_off's arguments. */
+export const signOffShape = {
+  decision: z.enum(['sign', 'refuse']),
+  /** A refusal names the finding it stands on: one already raised, by id, or a new one. */
+  finding: z.string().uuid().optional(),
+  raise: findingShape.optional(),
+  comments: z.string().trim().max(10_000).optional(),
+};
+
+export interface SignOffReport {
+  decision: 'sign' | 'refuse';
+  /** The finding a refusal cites; null for a signature or a refusal that raised its own. */
+  finding: string | null;
+  /** A finding raised with the refusal, in the shape verifications report them. */
+  findings: ReportedFinding[];
+  comments: string;
+}
+
 export interface TriageDecision {
   finding: string;
   decision: 'accept' | 'reject';
@@ -140,6 +158,8 @@ export interface ReportContext {
   members: { agentId: string; name: string }[];
   packageKeys?: string[];
   openFindings?: string[];
+  /** Every finding of the task, which a refusal may cite. */
+  taskFindings?: string[];
 }
 
 const REPORT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
@@ -163,6 +183,24 @@ const REPORT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
       (r): VerificationReport => ({
         summary: r.summary,
         findings: (r.findings ?? []).map((f) => ({ package: f.package ?? null, severity: f.severity, title: f.title, body: f.body })),
+      })
+    ),
+  submit_sign_off: z
+    .object(signOffShape)
+    .strict()
+    .refine((r) => r.decision === 'sign' || r.finding !== undefined || r.raise !== undefined, {
+      message: 'a refusal cites a finding by id or raises one',
+      path: ['finding'],
+    })
+    .transform(
+      (r): SignOffReport => ({
+        decision: r.decision,
+        finding: r.decision === 'refuse' ? (r.finding ?? null) : null,
+        findings:
+          r.decision === 'refuse' && r.raise
+            ? [{ package: r.raise.package ?? null, severity: r.raise.severity, title: r.raise.title, body: r.raise.body }]
+            : [],
+        comments: r.comments ?? '',
       })
     ),
   submit_triage: z
@@ -196,6 +234,7 @@ export function parseReport(
   }
   if (tool === 'submit_verification') return checkVerification(parsed.data as VerificationReport, context) as unknown as Record<string, unknown>;
   if (tool === 'submit_triage') return checkTriage(parsed.data as TriageReport, context) as unknown as Record<string, unknown>;
+  if (tool === 'submit_sign_off') return checkSignOff(parsed.data as SignOffReport, context) as unknown as Record<string, unknown>;
   if (tool !== 'submit_plan') return parsed.data as Record<string, unknown>;
   return checkPlan(parsed.data as z.infer<z.ZodObject<typeof planShape>>, context) as unknown as Record<string, unknown>;
 }
@@ -212,6 +251,17 @@ function checkVerification(report: VerificationReport, context: ReportContext): 
   });
   const found = problems.filter((p): p is string => p !== null);
   if (found.length > 0) throw badRequest('invalid_report', found.join('; '));
+  return report;
+}
+
+function checkSignOff(report: SignOffReport, context: ReportContext): SignOffReport {
+  const problems: string[] = [];
+  if (report.finding && context.taskFindings && !context.taskFindings.includes(report.finding)) {
+    problems.push(`finding ${report.finding} is not one of this task's findings`);
+  }
+  const problem = report.findings[0] ? unknownPackage(report.findings[0].package, context) : null;
+  if (problem) problems.push(`raise: ${problem}`);
+  if (problems.length > 0) throw badRequest('invalid_report', problems.join('; '));
   return report;
 }
 

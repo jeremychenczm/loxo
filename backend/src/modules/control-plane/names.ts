@@ -17,6 +17,7 @@ export const CONTROL_PLANE_TOOLS = [
   'submit_plan_review',
   'submit_verification',
   'submit_triage',
+  'submit_sign_off',
 ] as const;
 
 export type ControlPlaneTool = (typeof CONTROL_PLANE_TOOLS)[number];
@@ -29,6 +30,7 @@ const OFFERED_REPORT_TOOLS: readonly string[] = [
   'submit_result',
   'submit_verification',
   'submit_triage',
+  'submit_sign_off',
 ];
 
 /**
@@ -95,6 +97,11 @@ export function describeTool(tool: ControlPlaneTool, workshop: boolean): string 
         'Submit your triage of the open findings, once.',
         '`decisions`: one for every open finding, by its id: accept it to have it fixed (optionally naming the `package` to fix it in), or reject it with a `reason`.',
         'A triage that leaves a finding out or rejects one without a reason is refused with the problems; fix it and call again.',
+      ].join(' ');
+    case 'submit_sign_off':
+      return [
+        'Submit your sign-off on the candidate, once.',
+        '`decision`: sign if the candidate is ready to deliver as it is; refuse if it is not. A refusal stands on a finding: cite one already raised by its id in `finding`, or `raise` a new one (package, severity, title, body). The finding goes back to triage.',
       ].join(' ');
   }
 }

@@ -19,6 +19,7 @@ export type InvariantId =
   | 'INV-8'
   | 'INV-9'
   | 'INV-10'
+  | 'INV-13'
   | 'INV-16';
 
 export interface Violation {
@@ -569,6 +570,71 @@ const integrationHistory: Check = async ({ db }) => {
   return out;
 };
 
+/**
+ * INV-13: what reaches the base branch is what was signed and approved. A
+ * merged candidate has a person's approval pinned to it, a signature from
+ * every member still taking part (a solo workshop has none), checks that
+ * all passed unless a person chose to sign off with known issues, and a
+ * recorded merge whose integration side is the candidate's own commit and
+ * tree. A task merges at most one candidate.
+ */
+const deliveredCandidates: Check = async ({ db }) => {
+  const out: Violation[] = [];
+  const merged = await rows<{
+    id: string;
+    task_id: string;
+    commit: string;
+    tree_id: string;
+    playbook: string;
+    roster: string[] | null;
+  }>(
+    db,
+    `SELECT c.id, c.task_id, c.commit, c.tree_id, t.playbook, ARRAY(SELECT jsonb_array_elements_text(t.snapshot->'roster')) AS roster
+     FROM candidates c JOIN tasks t ON t.id = c.task_id WHERE c.status = 'merged'`
+  );
+  const perTask = new Map<string, number>();
+  for (const c of merged) {
+    const fail = (detail: string) => out.push({ invariant: 'INV-13', subject: c.task_id, detail });
+    perTask.set(c.task_id, (perTask.get(c.task_id) ?? 0) + 1);
+    const [approval] = await rows<{ n: number }>(
+      db,
+      `SELECT count(*)::int AS n FROM approvals WHERE candidate_id = $1 AND decision = 'approved'`,
+      [c.id]
+    );
+    if (!approval?.n) fail(`candidate ${c.id} was merged without an approval pinned to it`);
+    if (c.playbook !== 'solo') {
+      const missing = await rows<{ agent_id: string }>(
+        db,
+        `SELECT m.agent_id FROM task_members m
+         WHERE m.task_id = $1 AND m.state = 'active' AND m.agent_id = ANY($2::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM signoffs s WHERE s.candidate_id = $3 AND s.agent_id = m.agent_id)`,
+        [c.task_id, c.roster ?? [], c.id]
+      );
+      for (const m of missing) fail(`candidate ${c.id} was merged without the signature of ${m.agent_id}`);
+    }
+    const [checks] = await rows<{ failed: number; waived: boolean }>(
+      db,
+      `SELECT (SELECT count(*)::int FROM check_runs WHERE candidate_id = $1 AND status <> 'passed') AS failed,
+              EXISTS (SELECT 1 FROM human_requests WHERE task_id = $2 AND kind = 'fix_limit' AND status = 'answered' AND answer->>'choice' = 'sign_off') AS waived`,
+      [c.id, c.task_id]
+    );
+    if (checks && checks.failed > 0 && !checks.waived) fail(`candidate ${c.id} was merged with ${checks.failed} failed check(s)`);
+    const [delivery] = await rows<{ merged_commit: string | null; merged_tree: string | null }>(
+      db,
+      `SELECT result->'delivery'->>'mergedCommit' AS merged_commit, result->'delivery'->>'mergedTree' AS merged_tree
+       FROM platform_ops WHERE task_id = $1 AND kind = 'merge_candidate' AND status = 'done' AND args->>'candidateId' = $2::text
+         AND result->'delivery'->>'result' = 'merged'`,
+      [c.task_id, c.id]
+    );
+    if (!delivery) fail(`candidate ${c.id} is marked merged with no merge recorded`);
+    else if (delivery.merged_commit !== c.commit || delivery.merged_tree !== c.tree_id) {
+      fail(`the merge of candidate ${c.id} brought in ${delivery.merged_commit} (tree ${delivery.merged_tree}), not the candidate`);
+    }
+  }
+  for (const [taskId, n] of perTask) if (n > 1) out.push({ invariant: 'INV-13', subject: taskId, detail: `${n} candidates were merged` });
+  return out;
+};
+
 const CHECKS: [InvariantId, Check][] = [
   ['INV-1', expiredLeases],
   ['INV-2', doubleClaims],
@@ -580,6 +646,7 @@ const CHECKS: [InvariantId, Check][] = [
   ['INV-8', unsettledWakes],
   ['INV-9', doubleExecutions],
   ['INV-10', lostHandoffs],
+  ['INV-13', deliveredCandidates],
   ['INV-16', integrationHistory],
 ];
 
