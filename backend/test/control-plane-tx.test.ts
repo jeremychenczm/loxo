@@ -51,10 +51,11 @@ afterEach(async () => {
 async function startHeldRun(name: string) {
   const parked = new Promise<void>((resolve) => (entered = resolve));
   const agent = await request(app).post('/api/agents').set(auth()).send({ name, runtime: 'claude-code' });
-  const created = await request(app).post('/api/tasks').set(auth()).send({ title: `${name} task` });
+  const created = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `${name} task` });
   const taskId = created.body.task.id as string;
   await request(app).post(`/api/tasks/${taskId}/move`).set(auth()).send({ status: 'todo' });
   await request(app).patch(`/api/tasks/${taskId}`).set(auth()).send({ leadAgentId: agent.body.agent.id });
+  await request(app).post(`/api/tasks/${taskId}/wake`).set(auth()).send({});
   await parked;
   const [run] = await db.select().from(runs).where(eq(runs.taskId, taskId));
   expect(run).toMatchObject({ status: 'running', ownerEpoch: 1 });
@@ -164,18 +165,19 @@ describe('control-plane writes as single fenced transactions', () => {
     for (const body of ['halfway', 'halfway', 'tests pass', 'halfway']) await comment.execute({ body });
     expect(await agentTurns(taskId)).toEqual(['halfway', 'tests pass', 'halfway']);
 
-    const status = tool('update_task_status');
-    await status.execute({ status: 'in_progress' });
-    await tool('ask_blocker').execute({ question: 'Need a key' });
-    expect(JSON.parse(await status.execute({ status: 'in_progress' }))).toEqual({ status: 'in_progress' });
-    expect(await taskStatus(taskId)).toBe('in_progress');
+    // The same question again after a different call takes effect again.
+    const blocker = tool('ask_blocker');
+    await blocker.execute({ question: 'Need a key' });
+    await comment.execute({ body: 'still waiting' });
+    expect(JSON.parse(await blocker.execute({ question: 'Need a key' }))).toEqual({ status: 'blocked' });
+    expect((await agentTurns(taskId)).filter((t) => t === '[BLOCKER] Need a key')).toHaveLength(2);
     expect((await requestRows(run.id)).map((r) => r.tool)).toEqual([
       'comment_on_task',
       'comment_on_task',
       'comment_on_task',
-      'update_task_status',
       'ask_blocker',
-      'update_task_status',
+      'comment_on_task',
+      'ask_blocker',
     ]);
   });
 

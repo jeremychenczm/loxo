@@ -55,7 +55,7 @@ beforeAll(async () => {
   const task = await request(app)
     .post('/api/tasks')
     .set({ Authorization: `Bearer ${token}` })
-    .send({ title: 'Workspace constraint fixture' });
+    .send({ playbook: 'legacy', title: 'Workspace constraint fixture' });
   taskId = task.body.task.id;
 });
 
@@ -118,7 +118,7 @@ describe('multiple workspaces per task', () => {
     const task = await request(app)
       .post('/api/tasks')
       .set({ Authorization: `Bearer ${token}` })
-      .send({ title: 'Parallel members' });
+      .send({ playbook: 'legacy', title: 'Parallel members' });
     const parallelTask = task.body.task.id as string;
     const row = (kind: 'integration' | 'member' | 'review', agent: string | null) => ({
       ...workspaceRow({ taskId: parallelTask, kind, agentId: agent }),

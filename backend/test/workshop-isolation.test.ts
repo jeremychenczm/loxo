@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client';
 import { agents, humanRequests, runs, tasks, type Agent, type Task } from '../src/db/schema';
 import { createApp } from '../src/http/app';
-import { askBlocker, submitResult, updateTaskStatus, type RunToolContext } from '../src/modules/control-plane/tools';
+import { askBlocker, submitResult, type RunToolContext } from '../src/modules/control-plane/tools';
+import { config } from '../src/config';
 import { admitRun, createQueuedRun, ownerOf, settleRun } from '../src/modules/runs/runs.service';
 import { drainRunsForTests } from '../src/modules/runs/wake';
 
@@ -76,9 +77,20 @@ afterAll(async () => {
 });
 
 describe('workshop tasks and the legacy paths', () => {
-  it('creates tasks on the legacy playbook unless asked otherwise', async () => {
+  it('creates workshops unless asked otherwise, and tasks outside one only when they are turned on', async () => {
     const res = await request(app).post('/api/tasks').set(auth()).send({ title: 'Plain' });
-    expect(res.body.task).toMatchObject({ playbook: 'legacy', phase: null });
+    expect(res.body.task).toMatchObject({ playbook: 'build', phase: null });
+    const legacy = await request(app).post('/api/tasks').set(auth()).send({ title: 'By hand', playbook: 'legacy' });
+    expect(legacy.body.task).toMatchObject({ playbook: 'legacy' });
+    const was = config.legacyTasks;
+    (config as { legacyTasks: boolean }).legacyTasks = false;
+    try {
+      const refused = await request(app).post('/api/tasks').set(auth()).send({ title: 'By hand', playbook: 'legacy' });
+      expect(refused.status).toBe(400);
+      expect(refused.body.code).toBe('legacy_tasks_off');
+    } finally {
+      (config as { legacyTasks: boolean }).legacyTasks = was;
+    }
   });
 
   it('refuses status moves on a workshop task but still allows reordering', async () => {
@@ -121,13 +133,6 @@ describe('workshop tasks and the legacy paths', () => {
     expect(renamed.status).toBe(200);
   });
 
-  it('refuses update_task_status from an agent on a workshop task', async () => {
-    const task = await newTask('build');
-    const ctx = await toolContext(task, peer);
-    await expect(updateTaskStatus(ctx, 'in_review')).rejects.toMatchObject({ status: 409, code: 'workshop_status' });
-    await finish(ctx);
-  });
-
   it("turns an agent's blocker on a workshop task into an open question, not a status", async () => {
     const task = await newTask('build');
     const ctx = await toolContext(task, peer);
@@ -157,14 +162,20 @@ describe('workshop tasks and the legacy paths', () => {
     expect((await runsOf(task.id)).map((r) => r.id)).toEqual([ctx.run.id]);
   });
 
-  it('keeps the legacy flow: submitting a result moves the task to review and wakes the reviewer', async () => {
+  it('outside a workshop, moves the task to review on a submitted result and wakes no one', async () => {
     const task = await newTask('legacy', 'Legacy flow');
     await db.update(tasks).set({ status: 'in_progress' }).where(eq(tasks.id, task.id));
     const ctx = await toolContext({ ...task, status: 'in_progress' }, lead);
     const result = await submitResult(ctx, 'Done the legacy way.');
     await finish(ctx);
     expect(result.status).toBe('in_review');
-    const reviewerRuns = (await runsOf(task.id)).filter((r) => r.trigger === 'review');
-    expect(reviewerRuns.map((r) => r.agentId)).toEqual([peer]);
+    expect((await runsOf(task.id)).map((r) => r.id)).toEqual([ctx.run.id]);
+  });
+
+  it('wakes no one when a task outside a workshop is moved on the board', async () => {
+    const task = await newTask('legacy', 'Moved by hand');
+    const moved = await request(app).post(`/api/tasks/${task.id}/move`).set(auth()).send({ status: 'todo' });
+    expect(moved.status).toBe(200);
+    expect(await runsOf(task.id)).toEqual([]);
   });
 });

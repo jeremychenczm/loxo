@@ -53,7 +53,7 @@ async function chain(sessions: ScriptedSessions, followUpAgent: 'same' | 'other'
     }, sessions)
   );
   const agentId = await newAgent();
-  const task = await request(app).post('/api/tasks').set(auth()).send({ title: `Restore ${counter}` });
+  const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `Restore ${counter}` });
   const taskId = task.body.task.id as string;
   await requestWake(userId, { agentId, taskId, trigger: 'manual' });
   await drainRunsForTests();

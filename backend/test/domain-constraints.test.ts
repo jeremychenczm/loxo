@@ -28,7 +28,7 @@ async function newTask(title: string): Promise<{ id: string; members: Map<string
   const res = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title, memberAgentIds: [agentId, otherAgentId] });
+    .send({ playbook: 'legacy', title, memberAgentIds: [agentId, otherAgentId] });
   const id = res.body.task.id as string;
   const rows = await db.select().from(taskMembers).where(eq(taskMembers.taskId, id));
   return { id, members: new Map(rows.map((r) => [r.agentId, r.id])) };

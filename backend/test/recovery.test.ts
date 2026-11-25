@@ -150,7 +150,7 @@ describe('recovering a run whose owner died', () => {
       .values({ userId, agentId: ctx.agent.id, agentName: 'again', taskId: ctx.task.id, trigger: 'manual', gateKey: `task:${ctx.task.id}` })
       .returning();
     expect(await admitRun(sameTask!.id)).toBeUndefined();
-    const otherTask = await request(app).post('/api/tasks').set(auth()).send({ title: 'Elsewhere' });
+    const otherTask = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Elsewhere' });
     const [elsewhere] = await db
       .insert(runs)
       .values({

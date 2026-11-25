@@ -12,20 +12,8 @@ import {
   resolveRunContext,
   submitDispatchReport,
   submitResult,
-  submitReviewVerdict,
-  updateTaskStatus,
   type RunToolContext,
 } from './tools';
-
-const TASK_STATUS = z.enum([
-  'backlog',
-  'todo',
-  'in_progress',
-  'in_review',
-  'blocked',
-  'done',
-  'cancelled',
-]);
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -65,27 +53,6 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
           guarded(async () => {
             await commentOnTask(ctx, body);
             return text('Comment posted');
-          })
-        );
-        break;
-      case 'submit_review':
-        server.registerTool(
-          tool,
-          {
-            description,
-            inputSchema: {
-              decision: z.enum(['approved', 'changes_requested']),
-              feedback: z.string().min(1).max(20000),
-            },
-          },
-          async ({ decision, feedback }) => guarded(async () => text(await submitReviewVerdict(ctx, decision, feedback)))
-        );
-        break;
-      case 'update_task_status':
-        server.registerTool(tool, { description, inputSchema: { status: TASK_STATUS } }, async ({ status }) =>
-          guarded(async () => {
-            const task = await updateTaskStatus(ctx, status);
-            return text({ status: task.status });
           })
         );
         break;

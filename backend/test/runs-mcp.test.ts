@@ -73,13 +73,14 @@ const auth = () => ({ Authorization: `Bearer ${token}` });
 /** Creates a task, wakes the agent, and parks the run in `running`. */
 async function startHeldRun(title: string) {
   const gated = gatedExecutor();
-  const created = await request(app).post('/api/tasks').set(auth()).send({ title });
+  const created = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title });
   const task = created.body.task as { id: string; number: number };
   await request(app).post(`/api/tasks/${task.id}/move`).set(auth()).send({ status: 'todo' });
   await request(app)
     .patch(`/api/tasks/${task.id}`)
     .set(auth())
     .send({ leadAgentId: agentId });
+  await request(app).post(`/api/tasks/${task.id}/wake`).set(auth()).send({});
   await gated.invoked;
 
   const runs = await request(app).get(`/api/runs?taskId=${task.id}`).set(auth());
@@ -112,7 +113,7 @@ function toolText(res: request.Response): string {
 }
 
 describe('MCP control plane', () => {
-  it('lists the five control-plane tools', async () => {
+  it('lists the four control-plane tools of a run outside a workshop', async () => {
     const held = await startHeldRun('Tool listing');
     const res = await mcpCall(mintRunToken(held.run.id, 1), 'tools/list');
     expect(res.status).toBe(200);
@@ -122,7 +123,6 @@ describe('MCP control plane', () => {
       'comment_on_task',
       'get_task',
       'submit_result',
-      'update_task_status',
     ]);
     // The permission policy lets exactly these through without a person.
     expect(CONTROL_PLANE_TOOLS).toEqual(expect.arrayContaining(names));
@@ -155,23 +155,9 @@ describe('MCP control plane', () => {
     expect(agentTurns[0].runId).toBe(held.run.id);
   });
 
-  it('moves the task through update_task_status and rejects illegal transitions', async () => {
-    const held = await startHeldRun('Status moves');
-    const runToken = mintRunToken(held.run.id, 1);
-
-    const ok = await callTool(runToken, 'update_task_status', { status: 'in_progress' });
-    expect(JSON.parse(toolText(ok)).status).toBe('in_progress');
-
-    const bad = await callTool(runToken, 'update_task_status', { status: 'backlog' });
-    expect(bad.status).toBe(200);
-    expect(bad.body.result.isError).toBe(true);
-    expect(bad.body.result.content[0].text).toContain('invalid_transition');
-  });
-
   it('ask_blocker posts the question and blocks the task', async () => {
     const held = await startHeldRun('Stuck run');
     const runToken = mintRunToken(held.run.id, 1);
-    await callTool(runToken, 'update_task_status', { status: 'in_progress' });
 
     const res = await callTool(runToken, 'ask_blocker', {
       question: 'Which region should this deploy to?',
@@ -186,7 +172,6 @@ describe('MCP control plane', () => {
   it('submit_result posts the report and hands the task to review', async () => {
     const held = await startHeldRun('Finished work');
     const runToken = mintRunToken(held.run.id, 1);
-    await callTool(runToken, 'update_task_status', { status: 'in_progress' });
 
     const res = await callTool(runToken, 'submit_result', {
       summary: 'Implemented and verified. Changed: src/widget.ts',

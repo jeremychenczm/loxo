@@ -35,7 +35,7 @@ afterAll(() => {
 const auth = () => ({ Authorization: `Bearer ${token}` });
 
 async function createTask(title: string, body: Record<string, unknown> = {}) {
-  const res = await request(app).post('/api/tasks').set(auth()).send({ title, ...body });
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title, ...body });
   return res.body.task as { id: string; number: number; repositoryId: string | null };
 }
 
@@ -92,9 +92,10 @@ describe('task approvals', () => {
     expect(listed.body.approvals).toHaveLength(1);
   });
 
-  it('requested changes reopen work and re-wake the lead', async () => {
+  it('requested changes reopen work for the lead to read when next woken', async () => {
     const task = await createTask('Needs rework', { leadAgentId: agentId });
     await moveTo(task.id, 'todo');
+    await request(app).post(`/api/tasks/${task.id}/wake`).set(auth()).send({});
     await drainRunsForTests();
 
     await moveTo(task.id, 'in_progress');
@@ -110,10 +111,10 @@ describe('task approvals', () => {
       '[CHANGES REQUESTED] The button is still misaligned on mobile.'
     );
 
-    // The rework wake produced a second run.
+    // Reopening wakes no one; the one run is the lead's first.
     const runs = await request(app).get(`/api/runs?taskId=${task.id}`).set(auth());
-    expect(runs.body.runs.length).toBe(2);
-    expect(runs.body.runs.every((r: { status: string }) => r.status === 'succeeded')).toBe(true);
+    expect(runs.body.runs.length).toBe(1);
+    expect(runs.body.runs[0].status).toBe('succeeded');
   });
 
   it('scopes approvals to the owning user', async () => {

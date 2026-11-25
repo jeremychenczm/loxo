@@ -71,7 +71,7 @@ async function newTask(withRepository: boolean): Promise<string> {
   const res = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title: `Task ${counter}`, ...(withRepository ? { repositoryId } : {}) });
+    .send({ playbook: 'legacy', title: `Task ${counter}`, ...(withRepository ? { repositoryId } : {}) });
   return res.body.task.id;
 }
 

@@ -6,19 +6,13 @@ import {
   tasks,
   users,
   type Playbook,
-  type Run,
   type Task,
   type TaskStatus,
 } from '../../db/schema';
 import { badRequest, conflict, HttpError, notFound } from '../../http/errors';
 import { findRepository, hasActiveWorkspaces } from '../code-workspaces/workspace.service';
 import { getCrew } from '../crews/crews.service';
-import { enqueueWake, startQueuedRuns, type WakeInput } from '../runs/wake';
 import { isTransitionAllowed, TERMINAL_STATUSES } from './task-transitions';
-import { countAgentRejections, REVIEW_CYCLE_CAP } from './approvals.service';
-
-/** Statuses where the lead is expected to act; backlog means "not ready yet". */
-const WAKE_STATUSES: TaskStatus[] = ['todo', 'in_progress'];
 
 export const MAX_TASK_MEMBERS = 8;
 
@@ -51,58 +45,6 @@ export async function toTaskView(row: Task): Promise<TaskView> {
 
 export async function activeMemberIds(taskId: string, ex: Executor = db): Promise<string[]> {
   return (await loadActiveMembers([taskId], ex)).get(taskId)!;
-}
-
-interface WakeIntent {
-  userId: string;
-  wake: WakeInput;
-}
-
-/**
- * Queues the wakes a write asks for through `ex`, so they commit with it;
- * the caller starts them after commit. Each wake gets its own savepoint, so
- * one that cannot be queued is logged and never fails the write.
- */
-async function queueWakes(ex: Executor, intents: WakeIntent[]): Promise<Run[]> {
-  const queued: Run[] = [];
-  for (const { userId, wake } of intents) {
-    try {
-      queued.push((await ex.transaction((savepoint) => enqueueWake(savepoint, userId, wake))).run);
-    } catch (error) {
-      console.error(`Wake for task ${wake.taskId} failed:`, error);
-    }
-  }
-  return queued;
-}
-
-/**
- * Reviewer wakes on entering review: every active member except the lead
- * (self-review is noise), until the automated-cycle fuse has blown — after
- * that, reviews on this task are human-only.
- */
-async function reviewerWakes(task: Task, ex: Executor): Promise<WakeIntent[]> {
-  const reviewers = (await activeMemberIds(task.id, ex)).filter((id) => id !== task.leadAgentId);
-  if (reviewers.length === 0) return [];
-  if ((await countAgentRejections(task.id, ex)) >= REVIEW_CYCLE_CAP) return [];
-  return reviewers.map((agentId) => ({
-    userId: task.userId,
-    wake: {
-      agentId,
-      taskId: task.id,
-      trigger: 'review',
-      reason: `Review requested on task #${task.number}: ${task.title}`,
-    },
-  }));
-}
-
-function leadWake(task: Task, reason: string): WakeIntent[] {
-  if (!task.leadAgentId || !WAKE_STATUSES.includes(task.status)) return [];
-  return [
-    {
-      userId: task.userId,
-      wake: { agentId: task.leadAgentId, taskId: task.id, trigger: 'assignment', reason },
-    },
-  ];
 }
 
 async function findTask(userId: string, taskId: string, ex: Executor = db): Promise<Task | undefined> {
@@ -248,7 +190,7 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
         brief: input.brief ?? '',
         leadAgentId,
         boardOrder,
-        playbook: input.playbook ?? 'legacy',
+        playbook: input.playbook ?? 'build',
       })
       .returning();
     await writeRoster(tx, task!.id, roster);
@@ -347,20 +289,15 @@ export async function updateTask(
     patch.leadAgentId = resolved.leadAgentId;
   }
 
-  const { updated, queued } = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [row] = await tx
       .update(tasks)
       .set(patch)
       .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
       .returning();
     if (roster) await writeRoster(tx, taskId, roster);
-    const newLead =
-      !isWorkshop(row!) && row!.leadAgentId !== null && row!.leadAgentId !== existing.leadAgentId;
-    const wakes = newLead ? leadWake(row!, `You now lead task #${row!.number}: ${row!.title}`) : [];
-    return { updated: row!, queued: await queueWakes(tx, wakes) };
+    return row!;
   });
-  await startQueuedRuns(queued);
-  return updated;
 }
 
 /**
@@ -373,21 +310,16 @@ export async function moveTask(
   taskId: string,
   input: { status: TaskStatus; boardOrder?: number }
 ): Promise<Task> {
-  const { task, queued } = await db.transaction((tx) => moveTaskWithin(tx, userId, taskId, input));
-  await startQueuedRuns(queued);
-  return task;
+  return db.transaction((tx) => moveTaskWithin(tx, userId, taskId, input));
 }
 
-/**
- * Applies a move through `ex` and queues the wakes it calls for in the same
- * transaction. Returns the queued runs for the caller to start after commit.
- */
+/** Applies a move through `ex`. A move changes the board only; agents run when a person or a workshop asks. */
 export async function moveTaskWithin(
   ex: Executor,
   userId: string,
   taskId: string,
   input: { status: TaskStatus; boardOrder?: number }
-): Promise<{ task: Task; queued: Run[] }> {
+): Promise<Task> {
   const existing = await findTask(userId, taskId, ex);
   if (!existing) throw notFound('Task not found');
 
@@ -416,18 +348,7 @@ export async function moveTaskWithin(
     .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
     .returning();
 
-  const enteredWakeStatus =
-    changingStatus &&
-    WAKE_STATUSES.includes(input.status) &&
-    !WAKE_STATUSES.includes(existing.status);
-  const wakes: WakeIntent[] = [];
-  if (enteredWakeStatus) {
-    wakes.push(...leadWake(updated!, `Task #${updated!.number} moved to ${input.status}: ${updated!.title}`));
-  }
-  if (changingStatus && input.status === 'in_review') {
-    wakes.push(...(await reviewerWakes(updated!, ex)));
-  }
-  return { task: updated!, queued: await queueWakes(ex, wakes) };
+  return updated!;
 }
 
 export async function deleteTask(userId: string, taskId: string): Promise<void> {

@@ -35,7 +35,7 @@ async function newTask(title: string): Promise<string> {
   const res = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title, repositoryId, leadAgentId: workerId, memberAgentIds: [workerId] });
+    .send({ playbook: 'legacy', title, repositoryId, leadAgentId: workerId, memberAgentIds: [workerId] });
   return res.body.task.id;
 }
 
@@ -104,6 +104,7 @@ describe('worktrees of a task', () => {
   it('records the worktree a legacy run used, and the tree its capture saw', { timeout: T }, async () => {
     const taskId = await newTask('Record the worktree');
     await request(app).post(`/api/tasks/${taskId}/move`).set(auth()).send({ status: 'todo' });
+    await request(app).post(`/api/tasks/${taskId}/wake`).set(auth()).send({});
     await drainRunsForTests();
 
     const workspace = await integrationOf(taskId);

@@ -53,7 +53,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function freshRun(): Promise<string> {
   counter += 1;
   const agent = await request(app).post('/api/agents').set(auth()).send({ name: `Leaser ${counter}`, runtime: 'api' });
-  const task = await request(app).post('/api/tasks').set(auth()).send({ title: `Leased ${counter}` });
+  const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `Leased ${counter}` });
   const run = await createQueuedRun(userId, {
     agentId: agent.body.agent.id,
     agentName: `Leaser ${counter}`,

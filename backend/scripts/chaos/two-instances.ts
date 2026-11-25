@@ -208,26 +208,21 @@ export async function runTwoInstances(options: TwoInstanceOptions): Promise<TwoI
       const { task } = await api.call<{ task: { id: string } }>('POST', '/api/tasks', {
         title: `Chaos task ${i + 1}`,
         leadAgentId: members[0],
-        ...(workshop ? { playbook: 'build', memberAgentIds: members, repositoryId } : {}),
+        playbook: workshop ? 'build' : 'solo',
+        memberAgentIds: members,
+        ...(workshop ? { repositoryId } : {}),
       });
       taskIds.push(task.id);
     }
 
-    // Every wake or start at once, half through each instance: entering todo wakes the lead.
+    // Every start at once, half through each instance.
     const wokenAt = Date.now();
     sampler = setInterval(() => {
       db.query<{ n: number }>("SELECT count(*)::int AS n FROM runs WHERE status = 'running'")
         .then(({ rows }) => (result.peakRunning = Math.max(result.peakRunning, rows[0]!.n)))
         .catch(() => {});
     }, 250);
-    await Promise.all(
-      taskIds.map((taskId, i) => {
-        const api = i % 2 === 0 ? apiA : apiB;
-        return workshop
-          ? api.call('POST', `/api/tasks/${taskId}/start`)
-          : api.call('POST', `/api/tasks/${taskId}/move`, { status: 'todo' });
-      })
-    );
+    await Promise.all(taskIds.map((taskId, i) => (i % 2 === 0 ? apiA : apiB).call('POST', `/api/tasks/${taskId}/start`)));
 
     const deaths: { via: string; at: number }[] = [];
     let faultAt: number;

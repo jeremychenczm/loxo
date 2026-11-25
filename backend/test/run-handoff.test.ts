@@ -73,7 +73,7 @@ async function newWork(options: { repository?: boolean } = {}) {
   const task = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title: `Task ${counter}`, ...(options.repository ? { repositoryId } : {}) });
+    .send({ playbook: 'legacy', title: `Task ${counter}`, ...(options.repository ? { repositoryId } : {}) });
   return { agentId: agent.body.agent.id as string, taskId: task.body.task.id as string };
 }
 

@@ -46,10 +46,11 @@ afterEach(async () => {
 async function startHeldRun(name: string) {
   parked = new Promise<void>((resolve) => (entered = resolve));
   const agent = await request(app).post('/api/agents').set(auth()).send({ name, runtime: 'claude-code' });
-  const created = await request(app).post('/api/tasks').set(auth()).send({ title: `${name} task` });
+  const created = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `${name} task` });
   const taskId = created.body.task.id as string;
   await request(app).post(`/api/tasks/${taskId}/move`).set(auth()).send({ status: 'todo' });
   await request(app).patch(`/api/tasks/${taskId}`).set(auth()).send({ leadAgentId: agent.body.agent.id });
+  await request(app).post(`/api/tasks/${taskId}/wake`).set(auth()).send({});
   await parked;
   const [run] = await db.select().from(runs).where(eq(runs.taskId, taskId));
   expect(run).toMatchObject({ status: 'running', ownerEpoch: 1 });

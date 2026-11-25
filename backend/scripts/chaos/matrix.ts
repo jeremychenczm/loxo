@@ -26,6 +26,11 @@ const EVERY_RUN: CrashPoint[] = [
   'run.after_settle',
 ];
 const WITH_WORKTREE: CrashPoint[] = ['run.after_before_ref', 'run.before_capture'];
+/** Points every platform run passes as well; on a repository they are aimed at the member's build. */
+const SHARED_WITH_PLATFORM: CrashPoint[] = ['wake.before_start', 'admission.after_claim', 'run.before_settle', 'run.after_settle'];
+// A solo workshop on a repository admits and settles three platform runs (its integration and
+// member worktrees, then the package branch) before its member's build, so hit 4 is the build.
+const SOLO_BUILD_RUN = 4;
 const WITH_TOOL_CALLS: CrashPoint[] = ['control_plane.before_record', 'control_plane.after_commit'];
 const TOOL_KINDS: RunKind[] = ['comment', 'submit'];
 
@@ -48,16 +53,18 @@ const WORKSHOP_CELLS: Omit<CellSpec, 'kind'>[] = [
 
 export function chaosMatrix(): CellSpec[] {
   const cells: CellSpec[] = [];
+  const at = (kind: RunKind, point: CrashPoint) =>
+    RUN_KIND_SPECS[kind].repository && SHARED_WITH_PLATFORM.includes(point) ? { point, hit: SOLO_BUILD_RUN } : { point };
   for (const kind of RUN_KINDS) {
     const points = [
       ...EVERY_RUN,
       ...(RUN_KIND_SPECS[kind].repository ? WITH_WORKTREE : []),
       ...(TOOL_KINDS.includes(kind) ? WITH_TOOL_CALLS : []),
     ];
-    for (const point of points) cells.push({ kind, first: { point } });
+    for (const point of points) cells.push({ kind, first: at(kind, point) });
     cells.push({ kind, first: 'random' });
     for (const second of ['recovery.before_assess', 'recovery.before_resolve'] as const) {
-      cells.push({ kind, first: { point: 'run.before_settle' }, second: { point: second } });
+      cells.push({ kind, first: at(kind, 'run.before_settle'), second: { point: second } });
     }
   }
   for (const kind of RUN_KINDS) {
@@ -67,10 +74,10 @@ export function chaosMatrix(): CellSpec[] {
     }
   }
   cells.push({ kind: 'comment', first: { point: 'control_plane.after_commit' }, answer: 'continue' });
-  cells.push({ kind: 'edit-dirty', first: { point: 'run.before_settle' }, answer: 'discard' });
+  cells.push({ kind: 'edit-dirty', first: at('edit-dirty', 'run.before_settle'), answer: 'discard' });
   cells.push({
     kind: 'edit-dirty',
-    first: { point: 'run.before_settle' },
+    first: at('edit-dirty', 'run.before_settle'),
     second: { point: 'decision.before_commit' },
     answer: 'discard',
   });

@@ -76,7 +76,7 @@ async function createAgents(prefix: string, count: number): Promise<string[]> {
 async function createTasks(prefix: string, count: number): Promise<string[]> {
   const ids: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    const res = await request(app).post('/api/tasks').set(auth()).send({ title: `${prefix} ${i}` });
+    const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `${prefix} ${i}` });
     ids.push(res.body.task.id);
   }
   return ids;

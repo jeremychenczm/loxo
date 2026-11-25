@@ -48,7 +48,7 @@ async function runScenario(scenario: Scenario, title: string) {
   const task = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title, repositoryId, leadAgentId: agentId });
+    .send({ playbook: 'legacy', title, repositoryId, leadAgentId: agentId });
   await requestWake(userId, { agentId, taskId: task.body.task.id, trigger: 'manual' });
   return task.body.task.id as string;
 }
@@ -161,7 +161,7 @@ describe('single-agent runs over ACP', () => {
     const task = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: 'No adapter', repositoryId, leadAgentId: agentId });
+      .send({ playbook: 'legacy', title: 'No adapter', repositoryId, leadAgentId: agentId });
     await requestWake(userId, { agentId, taskId: task.body.task.id, trigger: 'manual' });
     await drainRunsForTests();
     const [run] = await db.select().from(runs).where(eq(runs.taskId, task.body.task.id));

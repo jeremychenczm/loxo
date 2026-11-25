@@ -34,7 +34,7 @@ interface TaskRef {
 }
 
 async function createTaskIn(title: string): Promise<TaskRef> {
-  const res = await request(app).post('/api/tasks').set(auth()).send({ title, repositoryId });
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title, repositoryId });
   expect(res.status).toBe(201);
   return res.body.task;
 }

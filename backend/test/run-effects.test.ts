@@ -31,9 +31,7 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   get_task: {},
   comment_on_task: { body: 'Progress note.' },
   ask_blocker: { question: 'Which currency should totals use?' },
-  update_task_status: { status: 'in_progress' },
   submit_result: { summary: 'Totals now use the ledger currency.' },
-  submit_review: { decision: 'approved', feedback: 'Matches the brief.' },
 };
 const READ_ONLY_TOOLS = new Set(['get_task']);
 const CALL_ORDER = Object.keys(SAMPLE_ARGS);
@@ -57,7 +55,7 @@ afterAll(() => {
 /** A running run of a fresh agent on a fresh task without a lead, so tool moves wake nobody. */
 async function heldRun(name: string, trigger: RunTrigger, status: TaskStatus): Promise<RunToolContext> {
   const agentRes = await request(app).post('/api/agents').set(auth()).send({ name, runtime: 'claude-code' });
-  const taskRes = await request(app).post('/api/tasks').set(auth()).send({ title: `${name} task` });
+  const taskRes = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `${name} task` });
   const taskId = taskRes.body.task.id as string;
   await db.update(tasks).set({ status }).where(eq(tasks.id, taskId));
   const [queued] = await db
@@ -92,9 +90,8 @@ async function mcpToolNames(run: Run, epoch: number): Promise<string[]> {
 describe("a run's committed effects", () => {
   it('records exactly one entry per committed write on every tool surface', { timeout: T }, async () => {
     const lead = await heldRun('Effects Lead', 'manual', 'in_progress');
-    const reviewer = await heldRun('Effects Reviewer', 'review', 'in_review');
 
-    for (const ctx of [lead, reviewer]) {
+    for (const ctx of [lead]) {
       expect(await readRunEffects(ctx.run.id)).toEqual(EMPTY);
       const defs = buildControlPlaneToolDefs(ctx);
       expect(await mcpToolNames(ctx.run, ctx.epoch)).toEqual(defs.map((d) => d.name).sort());
@@ -109,18 +106,15 @@ describe("a run's committed effects", () => {
       }
     }
 
-    expect(await readRunEffects(lead.run.id)).toEqual({
-      controlPlaneWrites: 4,
+    const effects = await readRunEffects(lead.run.id);
+    expect(effects).toEqual({
+      controlPlaneWrites: 3,
       terminal: { tool: 'submit_result', result: { status: 'in_review' } },
       captured: false,
       timelineEntries: 3,
     });
-    const review = await readRunEffects(reviewer.run.id);
-    expect(review).toMatchObject({ controlPlaneWrites: 2, terminal: { tool: 'submit_review' }, captured: false });
-    expect(review.terminal!.result).toMatchObject({ status: 'in_review', halted: false });
-    expect(hasCommittedEffects(review)).toBe(true);
+    expect(hasCommittedEffects(effects)).toBe(true);
     await settleByHand(lead.run);
-    await settleByHand(reviewer.run);
   });
 
   it('shows nothing for a write that rolled back', { timeout: T }, async () => {
@@ -152,7 +146,7 @@ describe("a run's committed effects", () => {
       const task = await request(app)
         .post('/api/tasks')
         .set(auth())
-        .send({ title: `${name} task`, repositoryId, leadAgentId: agent.body.agent.id });
+        .send({ playbook: 'legacy', title: `${name} task`, repositoryId, leadAgentId: agent.body.agent.id });
       const taskId = task.body.task.id as string;
       behavior = async (turn) => {
         const [run] = await db.select({ id: runs.id }).from(runs).where(eq(runs.taskId, taskId));

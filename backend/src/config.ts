@@ -31,6 +31,12 @@ export const config = {
   workshopReadOnlyTimeoutMs: Number(process.env.WORKSHOP_READ_ONLY_TIMEOUT_MS ?? 10 * 60_000),
   /** Time budget for a workshop dispatch that writes code. */
   workshopWriteTimeoutMs: Number(process.env.WORKSHOP_WRITE_TIMEOUT_MS ?? 60 * 60_000),
+  /**
+   * Tasks outside a workshop, which a person wakes one agent on by hand. Off
+   * unless LOXO_LEGACY_TASKS=on; the test suite turns them on for the
+   * run-level tests that need a single run on a task.
+   */
+  legacyTasks: process.env.LOXO_LEGACY_TASKS === 'on',
   /** How long a workshop's setup command may run before its checks. */
   workshopSetupTimeoutMs: Number(process.env.WORKSHOP_SETUP_TIMEOUT_MS ?? 15 * 60_000),
   /** How long the members' explore questions wait for a person; Plan then goes ahead without answers. */

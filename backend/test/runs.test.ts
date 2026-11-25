@@ -52,7 +52,7 @@ beforeAll(async () => {
   const task = await request(app)
     .post('/api/tasks')
     .set({ Authorization: `Bearer ${token}` })
-    .send({ title: 'Lock target' });
+    .send({ playbook: 'legacy', title: 'Lock target' });
   taskId = task.body.task.id;
 });
 
@@ -153,7 +153,7 @@ describe('runs service', () => {
     const task = await request(app)
       .post('/api/tasks')
       .set({ Authorization: `Bearer ${token}` })
-      .send({ title: 'Promotion order' });
+      .send({ playbook: 'legacy', title: 'Promotion order' });
     const first = await queueRun({ taskId: task.body.task.id });
     const second = await queueRun({ taskId: task.body.task.id });
 

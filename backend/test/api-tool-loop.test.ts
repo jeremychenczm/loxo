@@ -94,7 +94,7 @@ describe('openai tool loop', () => {
 
   it('surfaces domain rejections as tool results and keeps going', async () => {
     const failing: ApiToolDefinition = {
-      name: 'update_task_status',
+      name: 'move_card',
       description: 'move',
       parameters: { type: 'object', properties: {} },
       execute: async () => {
@@ -108,7 +108,7 @@ describe('openai tool loop', () => {
             message: {
               role: 'assistant',
               tool_calls: [
-                { id: 'c1', function: { name: 'update_task_status', arguments: '{"status":"done"}' } },
+                { id: 'c1', function: { name: 'move_card', arguments: '{"status":"done"}' } },
               ],
             },
           },
@@ -252,13 +252,14 @@ describe('api-lane task run', () => {
     const created = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: 'API lane run' });
+      .send({ playbook: 'legacy', title: 'API lane run' });
     const taskId = created.body.task.id as string;
     await request(app).post(`/api/tasks/${taskId}/move`).set(auth()).send({ status: 'todo' });
     await request(app)
       .patch(`/api/tasks/${taskId}`)
       .set(auth())
       .send({ leadAgentId: agentId, memberAgentIds: [agentId] });
+    await request(app).post(`/api/tasks/${taskId}/wake`).set(auth()).send({});
     await drainRunsForTests();
 
     const detail = await request(app).get(`/api/tasks/${taskId}`).set(auth());

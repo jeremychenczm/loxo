@@ -69,8 +69,8 @@ describe('graceful shutdown of a real backend', () => {
     });
     api.token = reg.token;
     const { agent } = await api.call<{ agent: { id: string } }>('POST', '/api/agents', { name: 'Worker', runtime: 'claude-code' });
-    const { task } = await api.call<{ task: { id: string } }>('POST', '/api/tasks', { title: 'Long job', leadAgentId: agent.id });
-    await api.call('POST', `/api/tasks/${task.id}/move`, { status: 'todo' });
+    const { task } = await api.call<{ task: { id: string } }>('POST', '/api/tasks', { title: 'Long job', playbook: 'legacy', leadAgentId: agent.id });
+    await api.call('POST', `/api/tasks/${task.id}/wake`, {});
 
     // Mid-turn: the agent's session is open and it is sleeping through its turn.
     const first = await waitFor(async () => {

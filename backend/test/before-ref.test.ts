@@ -213,7 +213,7 @@ describe('runs record their before-state', () => {
     const task = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: `${name} task`, repositoryId, leadAgentId: agentId });
+      .send({ playbook: 'legacy', title: `${name} task`, repositoryId, leadAgentId: agentId });
     return { agentId, taskId: task.body.task.id as string };
   }
 

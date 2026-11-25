@@ -49,7 +49,7 @@ async function agent(name: string): Promise<string> {
 }
 
 async function task(title: string, extra: Record<string, unknown> = {}): Promise<string> {
-  const res = await request(app).post('/api/tasks').set(auth()).send({ title, ...extra });
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title, ...extra });
   return res.body.task.id;
 }
 

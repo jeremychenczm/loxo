@@ -28,7 +28,7 @@ beforeAll(async () => {
     .post('/auth/register')
     .send({ email: 'arbiter-other@example.com', username: 'arbiterother', password: 'a-strong-password' });
   otherToken = other.body.token;
-  const task = await request(app).post('/api/tasks').set(auth()).send({ title: 'Guarded work' });
+  const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Guarded work' });
   taskId = task.body.task.id;
   sandbox = makeSandbox('arbiter');
 });

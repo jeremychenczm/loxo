@@ -89,7 +89,7 @@ describe('fake agent on the control plane', () => {
         { witnessDir }
       )
     );
-    const task = await request(app).post('/api/tasks').set(auth()).send({ title: 'Add export', leadAgentId: agentId });
+    const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Add export', leadAgentId: agentId });
     const taskId = task.body.task.id as string;
     await db.update(tasks).set({ status: 'in_progress' }).where(eq(tasks.id, taskId));
     await requestWake(userId, { agentId, taskId, trigger: 'manual' });

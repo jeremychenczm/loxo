@@ -52,7 +52,7 @@ interface Started {
 async function startRun(): Promise<Started> {
   counter += 1;
   const agent = await request(app).post('/api/agents').set(auth()).send({ name: `Fencer ${counter}`, runtime: 'api' });
-  const task = await request(app).post('/api/tasks').set(auth()).send({ title: `Fenced ${counter}` });
+  const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `Fenced ${counter}` });
   const queued = await createQueuedRun(userId, {
     agentId: agent.body.agent.id,
     agentName: `Fencer ${counter}`,

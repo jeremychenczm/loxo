@@ -50,7 +50,7 @@ async function runOnCodeTask(name: string, act: (turn: ScriptedTurn, runId: stri
   const created = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title: `${name} task`, repositoryId, leadAgentId: agentId });
+    .send({ playbook: 'legacy', title: `${name} task`, repositoryId, leadAgentId: agentId });
   const taskId = created.body.task.id as string;
   behavior = async (turn) => {
     const [run] = await db.select({ id: runs.id }).from(runs).where(eq(runs.taskId, taskId));
@@ -93,7 +93,7 @@ describe('run writes carry and respect the owner epoch', () => {
 
   it('stops recording events once another owner takes the run over', async () => {
     const agent = await request(app).post('/api/agents').set(auth()).send({ name: 'Recorder', runtime: 'claude-code' });
-    const task = await request(app).post('/api/tasks').set(auth()).send({ title: 'Recorder task' });
+    const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Recorder task' });
     const [queued] = await db
       .insert(runs)
       .values({ userId, agentId: agent.body.agent.id, agentName: 'Recorder', taskId: task.body.task.id, trigger: 'manual' })

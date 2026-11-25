@@ -8,8 +8,6 @@ export const CONTROL_PLANE_SERVER = 'swarmdev';
 export const CONTROL_PLANE_TOOLS = [
   'get_task',
   'comment_on_task',
-  'update_task_status',
-  'submit_review',
   'ask_blocker',
   'submit_result',
   'submit_exploration',
@@ -39,8 +37,7 @@ const OFFERED_REPORT_TOOLS: readonly string[] = [
  * phase it has no way to post anything its peers would see.
  */
 export function toolsForRun(run: Pick<Run, 'trigger' | 'dispatchId'>, phase: WorkshopPhase | null): ControlPlaneTool[] {
-  if (run.trigger === 'review') return ['get_task', 'comment_on_task', 'submit_review'];
-  if (!run.dispatchId) return ['get_task', 'comment_on_task', 'update_task_status', 'ask_blocker', 'submit_result'];
+  if (!run.dispatchId) return ['get_task', 'comment_on_task', 'ask_blocker', 'submit_result'];
   const spec = phase ? agentPhase(phase) : null;
   const tools: ControlPlaneTool[] = ['get_task'];
   if (spec && !spec.blind) tools.push('comment_on_task', 'ask_blocker');
@@ -57,10 +54,6 @@ export function describeTool(tool: ControlPlaneTool, workshop: boolean): string 
         : 'Read the task this run was woken for: title, brief, status, and timeline.';
     case 'comment_on_task':
       return 'Post a progress note to the task timeline as yourself.';
-    case 'update_task_status':
-      return 'Move the task to a new status. Transitions follow the board rules; illegal moves are rejected.';
-    case 'submit_review':
-      return 'Deliver your review verdict. approved records a recommendation (a human closes the task); changes_requested reopens work with your feedback.';
     case 'ask_blocker':
       return workshop
         ? 'You need a person to decide something before you can go on. Opens the question for a person; the task stays in its phase.'

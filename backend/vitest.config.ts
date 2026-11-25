@@ -11,6 +11,8 @@ export default defineConfig({
       JWT_SECRET: 'test-jwt-secret',
       SECRETS_KEY: 'oGkxLXhSTGGdzenXWYyLW9leHnJHUzlXY1YyY3ZJdEU=',
       DATABASE_URL: 'postgres://postgres:postgres@localhost:5434/swarmdev_test',
+      // The run-level tests drive single runs on tasks outside a workshop.
+      LOXO_LEGACY_TASKS: 'on',
       // Workspaces and adapters the suite creates stay out of the developer's data/storage.
       STORAGE_ROOT: process.env.STORAGE_ROOT ?? path.join(os.tmpdir(), 'loxo-test-storage'),
     },

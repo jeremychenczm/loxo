@@ -22,7 +22,7 @@ import {
   type ResolvedWorkspace,
 } from '../code-workspaces/workspace.service';
 import { addSystemTurn, listTurns } from '../tasks/turns.service';
-import { buildTaskRunPrompt, buildReviewRunPrompt, buildWorkshopRunPrompt } from '../runner/turn-context';
+import { buildTaskRunPrompt, buildWorkshopRunPrompt } from '../runner/turn-context';
 import { toolsForRun } from '../control-plane/names';
 import { workshopRunView } from '../workshop/run-view';
 import { isAgentRuntime, type CliRuntime } from '../agents/runtimes';
@@ -135,7 +135,6 @@ export async function executeTaskTurn(
 
   // A workshop run sees only what its phase allows; see workshopRunView.
   const view = run.dispatchId ? await workshopRunView(run) : null;
-  const buildPrompt = run.trigger === 'review' ? buildReviewRunPrompt : buildTaskRunPrompt;
   const prompt = view
     ? buildWorkshopRunPrompt({
         agent,
@@ -145,7 +144,7 @@ export async function executeTaskTurn(
         workspace,
         readOnly,
       })
-    : buildPrompt({
+    : buildTaskRunPrompt({
         agent,
         taskNumber: task.number,
         title: task.title,

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { config } from '../../config';
 import { badRequest, conflict } from '../../http/errors';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { requestWake } from '../runs/wake';
@@ -172,6 +173,9 @@ tasksRouter.post('/', async (req: AuthedRequest, res, next) => {
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('invalid_input', 'Task title is required');
+    if (parsed.data.playbook === 'legacy' && !config.legacyTasks) {
+      throw badRequest('legacy_tasks_off', 'Tasks outside a workshop are turned off; use the build or solo playbook');
+    }
     const task = await createTask(req.auth!.userId, parsed.data);
     res.status(201).json({ task: await toTaskView(task) });
   } catch (error) {

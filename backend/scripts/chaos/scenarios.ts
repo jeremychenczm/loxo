@@ -1,10 +1,12 @@
 import type { Scenario } from '@swarmdev/fake-agent';
 
 /**
- * The kinds of run a chaos trial puts through a crash. Each plays for about
- * six seconds: long enough that an agent left running by a dead backend
- * would still be at work when the run's retry starts, which is what the
- * double-execution check needs to see.
+ * The kinds of run a chaos trial puts through a crash. Each is the build of
+ * a solo workshop's one package and plays for about six seconds: long enough
+ * that an agent left running by a dead backend would still be at work when
+ * the run's retry starts, which is what the double-execution check needs to
+ * see. A build that gives no report is asked once more, so those kinds play
+ * twice before the workshop waits on a person.
  */
 export const RUN_KINDS = ['read', 'comment', 'submit', 'edit-clean', 'edit-dirty'] as const;
 
@@ -22,7 +24,7 @@ export interface RunKindSpec {
   repository: boolean;
   /** Start a workshop with this many members instead of waking a single agent. */
   members?: number;
-  /** About how long one run plays, for the trial's check time. */
+  /** About how long the kind's runs play, for the trial's check time and its kill window. */
   durationMs: number;
   /** `tag` keeps timeline entries unique per trial. */
   scenario(tag: string): Scenario;
@@ -43,7 +45,7 @@ const chaosPlan = (tag: string) => ({
 export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   read: {
     repository: false,
-    durationMs: DURATION_MS,
+    durationMs: 2 * DURATION_MS + 2_000,
     scenario: () =>
       turn([
         { say: 'Reading the brief. ' },
@@ -56,7 +58,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   },
   comment: {
     repository: false,
-    durationMs: DURATION_MS,
+    durationMs: 2 * DURATION_MS + 2_000,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },
@@ -68,7 +70,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   },
   submit: {
     repository: false,
-    durationMs: DURATION_MS,
+    durationMs: DURATION_MS + 2_000,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },
@@ -80,7 +82,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   },
   'edit-clean': {
     repository: true,
-    durationMs: DURATION_MS,
+    durationMs: 2 * DURATION_MS + 4_000,
     scenario: () => turn([{ sleep: 3_000 }, { say: 'Looked around; nothing to edit.' }, { sleep: 3_000 }]),
   },
   // After the platform runs: both members explore at once, the lead plans, the other member approves,
@@ -109,7 +111,7 @@ export const RUN_KIND_SPECS: Record<RunKind, RunKindSpec> = {
   },
   'edit-dirty': {
     repository: true,
-    durationMs: DURATION_MS,
+    durationMs: 2 * DURATION_MS + 4_000,
     scenario: (tag) =>
       turn([
         { sleep: 1_500 },

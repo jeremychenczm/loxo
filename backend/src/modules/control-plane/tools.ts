@@ -13,7 +13,6 @@ import {
   type Agent,
   type Task,
   type TaskStatus,
-  type ApprovalDecision,
   type Dispatch,
   type DispatchPurpose,
   type Run,
@@ -23,11 +22,6 @@ import {
 import { config } from '../../config';
 import { badRequest, conflict, unauthorized } from '../../http/errors';
 import { openHumanRequest } from '../human-requests/human-requests.service';
-import {
-  countAgentRejections,
-  recordAgentVerdict,
-  REVIEW_CYCLE_CAP,
-} from '../tasks/approvals.service';
 import { isWorkshop, moveTaskWithin } from '../tasks/tasks.service';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { getWorkspace } from '../code-workspaces/workspace.service';
@@ -38,7 +32,6 @@ import { MAX_EXPLORATION_QUESTIONS, MAX_FINDINGS, MAX_PACKAGES, parseReport, typ
 import type { WorkshopMaterials } from '../workshop/materials';
 import { activeMembers, workshopRunView } from '../workshop/run-view';
 import { describeTool, toolsForRun, type ControlPlaneTool } from './names';
-import { startQueuedRuns } from '../runs/wake';
 import { isTransitionAllowed } from '../tasks/task-transitions';
 import { addAgentTurn, listTurns } from '../tasks/turns.service';
 import { verifyRunToken } from './run-token';
@@ -127,18 +120,15 @@ const TERMINAL_TOOLS: readonly string[] = TERMINAL_CONTROL_PLANE_TOOLS;
  * stored result, apply the writes, and record the request. A terminal tool
  * repeats whenever the run already called it; any other tool repeats only
  * when it is the run's latest call with the same arguments, so a deliberate
- * sequence such as in_progress, blocked, in_progress still takes effect.
- * Wakes the writes ask for are queued in the same transaction and started
- * after commit.
+ * sequence of the same notes still takes effect.
  */
 async function controlPlaneWrite<T>(
   ctx: RunToolContext,
   tool: string,
   args: Record<string, unknown>,
-  write: (tx: Tx, queued: Run[]) => Promise<T>
+  write: (tx: Tx) => Promise<T>
 ): Promise<T> {
   const argsHash = createHash('sha256').update(canonicalJson(args)).digest('hex');
-  const queued: Run[] = [];
   const result = await db.transaction(async (tx) => {
     await assertRunActive(tx, ctx.run.id, ctx.epoch, true);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.run.id}, 0))`);
@@ -160,7 +150,7 @@ async function controlPlaneWrite<T>(
         : [];
     if (prior) return prior.result as T;
 
-    const value = await write(tx, queued);
+    const value = await write(tx);
     crashPoint('control_plane.before_record');
     await tx.insert(controlPlaneRequests).values({
       runId: ctx.run.id,
@@ -173,7 +163,6 @@ async function controlPlaneWrite<T>(
     return value;
   });
   crashPoint('control_plane.after_commit');
-  await startQueuedRuns(queued);
   return result;
 }
 
@@ -196,7 +185,7 @@ async function freshTask(ctx: RunToolContext, ex: Executor = db): Promise<Task> 
  * legal bridge (an agent finishing straight from todo is normal, not an
  * error). Still-illegal moves reject through the transition table.
  */
-async function advanceTo(ctx: RunToolContext, target: TaskStatus, tx: Tx, queued: Run[]): Promise<Task> {
+async function advanceTo(ctx: RunToolContext, target: TaskStatus, tx: Tx): Promise<Task> {
   let task = await freshTask(ctx, tx);
   if (task.status === target) return task;
   if (
@@ -204,13 +193,9 @@ async function advanceTo(ctx: RunToolContext, target: TaskStatus, tx: Tx, queued
     isTransitionAllowed(task.status, 'in_progress') &&
     isTransitionAllowed('in_progress', target)
   ) {
-    const bridged = await moveTaskWithin(tx, ctx.run.userId, task.id, { status: 'in_progress' });
-    queued.push(...bridged.queued);
-    task = bridged.task;
+    task = await moveTaskWithin(tx, ctx.run.userId, task.id, { status: 'in_progress' });
   }
-  const moved = await moveTaskWithin(tx, ctx.run.userId, task.id, { status: target });
-  queued.push(...moved.queued);
-  return moved.task;
+  return moveTaskWithin(tx, ctx.run.userId, task.id, { status: target });
 }
 
 export interface TaskSnapshot {
@@ -292,25 +277,13 @@ export async function commentOnTask(ctx: RunToolContext, body: string): Promise<
   await controlPlaneWrite(ctx, 'comment_on_task', { body }, (tx) => postAsAgent(ctx, body, tx));
 }
 
-/** Status writes go through the same transition table as every other path. */
-export async function updateTaskStatus(ctx: RunToolContext, status: TaskStatus): Promise<StatusResult> {
-  if (isWorkshop(ctx.task)) {
-    throw conflict('workshop_status', "A workshop task's status follows its phases");
-  }
-  return controlPlaneWrite(ctx, 'update_task_status', { status }, async (tx, queued) => {
-    const moved = await moveTaskWithin(tx, ctx.run.userId, ctx.task.id, { status });
-    queued.push(...moved.queued);
-    return { status: moved.task.status };
-  });
-}
-
 /**
  * Puts the question on the timeline. A legacy task is flagged as blocked; on
  * a workshop task the question becomes an open request for a person, since
  * only the engine moves its status.
  */
 export async function askBlocker(ctx: RunToolContext, question: string): Promise<StatusResult> {
-  return controlPlaneWrite(ctx, 'ask_blocker', { question }, async (tx, queued) => {
+  return controlPlaneWrite(ctx, 'ask_blocker', { question }, async (tx) => {
     await postAsAgent(ctx, `[BLOCKER] ${question}`, tx);
     if (isWorkshop(ctx.task)) {
       await openHumanRequest(
@@ -326,7 +299,7 @@ export async function askBlocker(ctx: RunToolContext, question: string): Promise
       );
       return { status: (await freshTask(ctx, tx)).status };
     }
-    return { status: (await advanceTo(ctx, 'blocked', tx, queued)).status };
+    return { status: (await advanceTo(ctx, 'blocked', tx)).status };
   });
 }
 
@@ -443,63 +416,11 @@ export async function submitResult(ctx: RunToolContext, summary: string, outcome
     throw badRequest('invalid_input', 'Only work on a package can be reported blocked; use ask_blocker');
   }
   const report = outcome === 'blocked' ? { summary, outcome } : { summary };
-  return controlPlaneWrite(ctx, 'submit_result', report, async (tx, queued) => {
+  return controlPlaneWrite(ctx, 'submit_result', report, async (tx) => {
     await postAsAgent(ctx, outcome === 'blocked' ? `Blocked: ${summary}` : summary, tx);
     if (ctx.run.dispatchId) await insertDispatchReport(tx, ctx, 'submit_result', report);
     if (isWorkshop(ctx.task)) return { status: (await freshTask(ctx, tx)).status };
-    return { status: (await advanceTo(ctx, 'in_review', tx, queued)).status };
-  });
-}
-
-export interface ReviewVerdictOutcome {
-  status: TaskStatus;
-  halted: boolean;
-  note: string;
-}
-
-/**
- * Reviewer verdict from a review run. Asymmetric authority: an agent
- * rejection reopens work (until the automated-cycle fuse blows), but an
- * agent approval only records a recommendation — closing stays human.
- */
-export async function submitReviewVerdict(
-  ctx: RunToolContext,
-  decision: ApprovalDecision,
-  feedback: string
-): Promise<ReviewVerdictOutcome> {
-  if (ctx.run.trigger !== 'review') {
-    throw badRequest('not_a_review_run', 'Only review runs can submit review verdicts');
-  }
-  const verdict = { agentId: ctx.agent.id, runId: ctx.run.id, epoch: ctx.epoch, decision, body: feedback };
-
-  return controlPlaneWrite(ctx, 'submit_review', { decision, feedback }, async (tx, queued) => {
-    if (decision === 'approved') {
-      await recordAgentVerdict(tx, ctx.run.userId, ctx.task.id, verdict);
-      return {
-        status: 'in_review',
-        halted: false,
-        note: 'Approval recorded as a recommendation; final sign-off stays with a human.',
-      };
-    }
-
-    const priorRejections = await countAgentRejections(ctx.task.id, tx);
-    const halted = priorRejections >= REVIEW_CYCLE_CAP;
-    const recorded = await recordAgentVerdict(tx, ctx.run.userId, ctx.task.id, verdict, { reopen: !halted });
-    queued.push(...recorded.queued);
-    if (halted) {
-      await postAsAgent(
-        ctx,
-        `[REVIEW HALTED] ${REVIEW_CYCLE_CAP} automated review cycles reached; a human reviewer needs to take over.`,
-        tx
-      );
-      return {
-        status: 'in_review',
-        halted: true,
-        note: 'Automated review cycles exhausted; the task stays in review for a human.',
-      };
-    }
-    const task = await freshTask(ctx, tx);
-    return { status: task.status, halted: false, note: 'Changes requested; the lead has been re-woken.' };
+    return { status: (await advanceTo(ctx, 'in_review', tx)).status };
   });
 }
 
@@ -510,16 +431,6 @@ function requireString(args: Record<string, unknown>, key: string): string {
   }
   return value;
 }
-
-const STATUS_VALUES: TaskStatus[] = [
-  'backlog',
-  'todo',
-  'in_progress',
-  'in_review',
-  'blocked',
-  'done',
-  'cancelled',
-];
 
 export interface ControlPlaneToolDef {
   name: string;
@@ -566,38 +477,6 @@ const TOOL_DEFS: Record<
     execute: async (ctx, args) => {
       await commentOnTask(ctx, requireString(args, 'body'));
       return 'Comment posted';
-    },
-  },
-  update_task_status: {
-    parameters: {
-      type: 'object',
-      properties: { status: { type: 'string', enum: STATUS_VALUES } },
-      required: ['status'],
-    },
-    execute: async (ctx, args) => {
-      const status = requireString(args, 'status') as TaskStatus;
-      if (!STATUS_VALUES.includes(status)) {
-        throw badRequest('invalid_input', `Unknown status "${status}"`);
-      }
-      const task = await updateTaskStatus(ctx, status);
-      return JSON.stringify({ status: task.status });
-    },
-  },
-  submit_review: {
-    parameters: {
-      type: 'object',
-      properties: {
-        decision: { type: 'string', enum: ['approved', 'changes_requested'] },
-        feedback: { type: 'string' },
-      },
-      required: ['decision', 'feedback'],
-    },
-    execute: async (ctx, args) => {
-      const decision = requireString(args, 'decision') as ApprovalDecision;
-      if (decision !== 'approved' && decision !== 'changes_requested') {
-        throw badRequest('invalid_input', `Unknown decision "${decision}"`);
-      }
-      return JSON.stringify(await submitReviewVerdict(ctx, decision, requireString(args, 'feedback')));
     },
   },
   ask_blocker: {

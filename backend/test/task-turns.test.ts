@@ -37,7 +37,7 @@ beforeAll(async () => {
   const task = await request(app)
     .post('/api/tasks')
     .set({ Authorization: `Bearer ${token}` })
-    .send({ title: 'Discussed task' });
+    .send({ playbook: 'legacy', title: 'Discussed task' });
   taskId = task.body.task.id;
 });
 

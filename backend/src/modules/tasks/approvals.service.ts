@@ -12,22 +12,13 @@ import {
 } from '../../db/schema';
 import { badRequest, notFound } from '../../http/errors';
 import { latestTaskSnapshot } from '../code-workspaces/workspace.service';
-import { moveTask, moveTaskWithin } from './tasks.service';
-import { addAgentTurn, addHumanTurn } from './turns.service';
-
-/** Automated reject cycles allowed per task before a human must take over. */
-export const REVIEW_CYCLE_CAP = 3;
+import { moveTask } from './tasks.service';
+import { addHumanTurn } from './turns.service';
 
 const DECISION_LABEL: Record<ApprovalDecision, string> = {
   approved: '[APPROVED]',
   changes_requested: '[CHANGES REQUESTED]',
 };
-
-/** Report shape of an agent review turn. */
-export interface ReviewVerdictReport {
-  type: 'review';
-  decision: ApprovalDecision;
-}
 
 async function findOwnedTask(userId: string, taskId: string, ex: Executor = db): Promise<Task> {
   const [task] = await ex
@@ -48,26 +39,9 @@ function assertReviewable(task: Task, body: string): string {
   return trimmed;
 }
 
-/** Agent changes_requested verdicts on a task, ever. */
-export async function countAgentRejections(taskId: string, ex: Executor = db): Promise<number> {
-  const [row] = await ex
-    .select({ n: sql<number>`count(*)::int` })
-    .from(turns)
-    .where(
-      and(
-        eq(turns.taskId, taskId),
-        eq(turns.kind, 'agent'),
-        sql`${turns.report}->>'type' = 'review'`,
-        sql`${turns.report}->>'decision' = 'changes_requested'`
-      )
-    );
-  return row?.n ?? 0;
-}
-
 /**
  * A person's decision: record it, put it on the timeline, then move the
- * task. The turn lands before the transition because moving to in_progress
- * re-wakes the lead, whose next run reads it. On a code task an approval
+ * task, so the lead's next run reads it on the timeline. On a code task an approval
  * pins the current fingerprint and leaves the task in review until merge or
  * keep-branch succeeds against it.
  */
@@ -101,42 +75,6 @@ export async function recordApproval(
     status: input.decision === 'approved' ? 'done' : 'in_progress',
   });
   return approval!;
-}
-
-export interface AgentVerdictOptions {
-  /** False once the automated-cycle fuse has blown; the verdict is still recorded. */
-  reopen?: boolean;
-}
-
-/**
- * An agent reviewer's verdict, kept as a turn and written through `ex`.
- * Asymmetric authority: a rejection reopens work, an approval only
- * recommends — closing stays human. Returns the runs the reopen queued; the
- * caller starts them after commit.
- */
-export async function recordAgentVerdict(
-  ex: Executor,
-  userId: string,
-  taskId: string,
-  input: { agentId: string; runId: string | null; epoch?: number; decision: ApprovalDecision; body: string },
-  options: AgentVerdictOptions = {}
-): Promise<{ turn: Turn; queued: Run[] }> {
-  const task = await findOwnedTask(userId, taskId, ex);
-  const body = assertReviewable(task, input.body);
-  const report: ReviewVerdictReport = { type: 'review', decision: input.decision };
-  const turn = await addAgentTurn(
-    userId,
-    taskId,
-    input.agentId,
-    `${DECISION_LABEL[input.decision]} ${body}`,
-    { runId: input.runId, epoch: input.epoch ?? null, report: { ...report } },
-    ex
-  );
-  if (input.decision === 'changes_requested' && options.reopen !== false) {
-    const { queued } = await moveTaskWithin(ex, userId, taskId, { status: 'in_progress' });
-    return { turn, queued };
-  }
-  return { turn, queued: [] };
 }
 
 export async function listApprovals(userId: string, taskId: string): Promise<Approval[]> {

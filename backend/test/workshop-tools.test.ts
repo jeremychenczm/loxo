@@ -100,19 +100,11 @@ describe('tools by phase', () => {
       if (spec.kind !== 'agent') continue;
       if (spec.blind) expect(offered).not.toEqual(expect.arrayContaining(['comment_on_task']));
       if (spec.blind) expect(offered).not.toEqual(expect.arrayContaining(['ask_blocker']));
-      expect(offered).not.toEqual(expect.arrayContaining(['update_task_status']));
       // Every report tool offered is the phase's own.
       for (const tool of offered.filter((t) => t.startsWith('submit_'))) expect(tool).toBe(spec.reportTool);
     }
-    // Legacy runs keep their sets.
-    expect(toolsForRun({ trigger: 'assignment', dispatchId: null }, null)).toEqual([
-      'get_task',
-      'comment_on_task',
-      'update_task_status',
-      'ask_blocker',
-      'submit_result',
-    ]);
-    expect(toolsForRun({ trigger: 'review', dispatchId: null }, null)).toEqual(['get_task', 'comment_on_task', 'submit_review']);
+    // A run outside a workshop reads, notes, asks and reports; it never moves the task itself.
+    expect(toolsForRun({ trigger: 'manual', dispatchId: null }, null)).toEqual(['get_task', 'comment_on_task', 'ask_blocker', 'submit_result']);
     // The permission policy lets every offered tool through without a person.
     for (const phase of AGENT_PHASES) {
       expect(CONTROL_PLANE_TOOLS).toEqual(expect.arrayContaining(toolsForRun(run, phase)));

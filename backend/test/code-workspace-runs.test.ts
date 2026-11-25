@@ -35,7 +35,7 @@ let onTurn: (req: ScriptedTurn) => void = () => {};
 const auth = () => ({ Authorization: `Bearer ${token}` });
 
 async function createTaskIn(title: string): Promise<{ id: string; number: number }> {
-  const res = await request(app).post('/api/tasks').set(auth()).send({ title, repositoryId });
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title, repositoryId });
   expect(res.status).toBe(201);
   return res.body.task;
 }
@@ -293,7 +293,7 @@ describe('review binding and lifecycle guards', () => {
     const res = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: 'Legacy approval' });
+      .send({ playbook: 'legacy', title: 'Legacy approval' });
     const task = res.body.task as { id: string };
     for (const status of ['todo', 'in_progress', 'in_review']) {
       await request(app).post(`/api/tasks/${task.id}/move`).set(auth()).send({ status });

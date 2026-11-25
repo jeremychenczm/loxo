@@ -146,20 +146,16 @@ async function setUp(api: Api, kind: RunKindSpec, paths: TrialPaths, id: string,
     });
     repositoryId = repository.id;
   }
+  // One agent plays a solo workshop: it builds the task as one package.
   const { task } = await api.call<{ task: { id: string } }>('POST', '/api/tasks', {
     title: `Chaos trial ${id}`,
     leadAgentId: agentIds[0],
-    ...(kind.members ? { playbook: 'build', memberAgentIds: agentIds } : {}),
+    playbook: kind.members ? 'build' : 'solo',
+    memberAgentIds: agentIds,
     ...(repositoryId ? { repositoryId } : {}),
   });
   setup.taskId = task.id;
-  if (kind.members) {
-    await api.call('POST', `/api/tasks/${task.id}/start`);
-    setup.wakeAccepted = true;
-    return;
-  }
-  // Entering todo wakes the lead through the outbox, as a person dragging the card does.
-  await api.call('POST', `/api/tasks/${task.id}/move`, { status: 'todo' });
+  await api.call('POST', `/api/tasks/${task.id}/start`);
   setup.wakeAccepted = true;
 }
 

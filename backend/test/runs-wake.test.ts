@@ -84,7 +84,7 @@ afterEach(async () => {
 const auth = () => ({ Authorization: `Bearer ${token}` });
 
 async function createTask(title: string) {
-  const res = await request(app).post('/api/tasks').set(auth()).send({ title });
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title });
   expect(res.status).toBe(201);
   return res.body.task as { id: string; number: number };
 }
@@ -93,6 +93,13 @@ async function moveTo(taskId: string, status: string) {
   const res = await request(app).post(`/api/tasks/${taskId}/move`).set(auth()).send({ status });
   expect(res.status).toBe(200);
   return res.body.task;
+}
+
+/** A person wakes the task's lead; moves and assignments wake no one. */
+async function wake(taskId: string) {
+  const res = await request(app).post(`/api/tasks/${taskId}/wake`).set(auth()).send({});
+  expect(res.status).toBe(202);
+  return res.body;
 }
 
 /** Makes the agent the sole member and lead. */
@@ -124,16 +131,17 @@ async function agentStatus(agentId: string) {
 }
 
 describe('wake admission', () => {
-  it('wakes the agent on assignment, runs, and posts the work report', async () => {
-    const task = await createTask('Assignment wake');
+  it('wakes the lead on a person\'s request, runs, and posts the work report', async () => {
+    const task = await createTask('Manual wake');
     await moveTo(task.id, 'todo');
     await assign(task.id, agentA);
+    await wake(task.id);
     await drainRunsForTests();
 
     const [run] = await runsFor(task.id);
     expect(run).toBeDefined();
     expect(run!.status).toBe('succeeded');
-    expect(run!.trigger).toBe('assignment');
+    expect(run!.trigger).toBe('manual');
     expect(run!.output).toBe('stub work report');
     expect(run!.sessionRef).toBe('sess-stub');
 
@@ -146,22 +154,13 @@ describe('wake admission', () => {
     expect(await agentStatus(agentA)).toBe('idle');
   });
 
-  it('does not wake while the task sits in backlog', async () => {
-    const task = await createTask('Backlog stays quiet');
-    await assign(task.id, agentA);
-    await drainRunsForTests();
-    expect(await runsFor(task.id)).toHaveLength(0);
-  });
-
-  it('wakes when a backlog task with a lead moves to todo', async () => {
-    const task = await createTask('Move triggers');
+  it('wakes no one on an assignment or a move on the board', async () => {
+    const task = await createTask('Moves stay quiet');
     await assign(task.id, agentA);
     await moveTo(task.id, 'todo');
+    await moveTo(task.id, 'in_progress');
     await drainRunsForTests();
-
-    const runs = await runsFor(task.id);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.status).toBe('succeeded');
+    expect(await runsFor(task.id)).toHaveLength(0);
   });
 
   it('queues a wake behind a running run instead of merging into it', async () => {
@@ -170,6 +169,7 @@ describe('wake admission', () => {
     const task = await createTask('Merge target');
     await moveTo(task.id, 'todo');
     await assign(task.id, agentA);
+    await wake(task.id);
     await gated.invoked;
 
     const [running] = await runsFor(task.id);
@@ -198,9 +198,11 @@ describe('wake admission', () => {
     const task = await createTask('Lock contention');
     await moveTo(task.id, 'todo');
     await assign(task.id, agentA);
+    await wake(task.id);
     await gated.invoked;
 
     await assign(task.id, agentB);
+    await wake(task.id);
 
     let runs = await runsFor(task.id);
     expect(runs.map((r) => r.status).sort()).toEqual(['queued', 'running']);
@@ -220,11 +222,13 @@ describe('wake admission', () => {
     const first = await createTask('Busy agent 1');
     await moveTo(first.id, 'todo');
     await assign(first.id, agentA);
+    await wake(first.id);
     await gated.invoked;
 
     const second = await createTask('Busy agent 2');
     await moveTo(second.id, 'todo');
     await assign(second.id, agentA);
+    await wake(second.id);
 
     expect((await runsFor(second.id))[0]!.status).toBe('queued');
 
@@ -243,6 +247,7 @@ describe('wake admission', () => {
     const task = await createTask('Failure path');
     await moveTo(task.id, 'todo');
     await assign(task.id, agentA);
+    await wake(task.id);
     await drainRunsForTests();
 
     const [failed] = await runsFor(task.id);
@@ -276,6 +281,7 @@ describe('wake admission', () => {
     const task = await createTask('Retired runtime');
     await moveTo(task.id, 'todo');
     await assign(task.id, legacy.body.agent.id);
+    await wake(task.id);
     await drainRunsForTests();
 
     const [run] = await runsFor(task.id);

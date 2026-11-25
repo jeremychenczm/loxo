@@ -53,8 +53,9 @@ afterAll(() => removeSandbox(sandbox));
 const auth = () => ({ Authorization: `Bearer ${token}` });
 const otherAuth = () => ({ Authorization: `Bearer ${otherToken}` });
 
+/** Tasks outside a workshop: their status is moved by hand on the board. */
 async function create(body: Record<string, unknown>) {
-  const res = await request(app).post('/api/tasks').set(auth()).send(body);
+  const res = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', ...body });
   expect(res.status).toBe(201);
   return res.body.task;
 }
@@ -88,7 +89,7 @@ describe('task creation', () => {
     const res = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: 'Nope', repositoryId: foreign.body.repository.id });
+      .send({ playbook: 'legacy', title: 'Nope', repositoryId: foreign.body.repository.id });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('invalid_repository');
   });
@@ -99,7 +100,7 @@ describe('task creation', () => {
 
     const created = await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
-        request(app).post('/api/tasks').set(auth()).send({ title: `Concurrent ${i}` })
+        request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: `Concurrent ${i}` })
       )
     );
     const numbers = created.map((r) => r.body.task.number as number);
@@ -113,7 +114,7 @@ describe('task creation', () => {
     const foreign = await request(app)
       .post('/api/tasks')
       .set(otherAuth())
-      .send({ title: 'Their first' });
+      .send({ playbook: 'legacy', title: 'Their first' });
     expect(foreign.status).toBe(201);
     expect(foreign.body.task.number).toBe(1);
   });
@@ -274,7 +275,7 @@ describe('lead and members', () => {
     const missing = await request(app)
       .post('/api/tasks')
       .set(auth())
-      .send({ title: 'No crew', crewId: '00000000-0000-4000-8000-000000000000' });
+      .send({ playbook: 'legacy', title: 'No crew', crewId: '00000000-0000-4000-8000-000000000000' });
     expect(missing.body.code).toBe('invalid_crew');
   });
 });

@@ -63,7 +63,7 @@ beforeAll(async () => {
   otherToken = other.body.token;
   const agent = await request(app).post('/api/agents').set(auth()).send({ name: 'Streamer', runtime: 'api' });
   agentId = agent.body.agent.id;
-  const task = await request(app).post('/api/tasks').set(auth()).send({ title: 'Live task' });
+  const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Live task' });
   taskId = task.body.task.id;
 
   server = createServer(app);

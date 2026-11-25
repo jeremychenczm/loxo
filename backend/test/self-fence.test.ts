@@ -66,7 +66,7 @@ async function start(scenario: Scenario, withRepository: boolean): Promise<{ run
   const task = await request(app)
     .post('/api/tasks')
     .set(auth())
-    .send({ title: `Fenced ${counter}`, ...(withRepository ? { repositoryId } : {}) });
+    .send({ playbook: 'legacy', title: `Fenced ${counter}`, ...(withRepository ? { repositoryId } : {}) });
   const decision = await requestWake(userId, { agentId: agent.body.agent.id, taskId: task.body.task.id, trigger: 'manual' });
   expect(decision.admitted).toBe('started');
   return { runId: decision.run.id, taskId: task.body.task.id };
