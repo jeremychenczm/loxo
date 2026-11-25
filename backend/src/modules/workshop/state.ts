@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
-import type { Tx } from '../../db/client';
+import type { Executor, Tx } from '../../db/client';
 import {
   candidates,
   dispatchReports,
@@ -180,7 +180,7 @@ async function latestCandidate(tx: Tx, taskId: string): Promise<CandidateView | 
 }
 
 /** Active members in speaking order, for a workshop that has not frozen its snapshot yet. */
-export async function liveRoster(tx: Tx, taskId: string): Promise<string[]> {
+export async function liveRoster(tx: Executor, taskId: string): Promise<string[]> {
   const rows = await tx
     .select({ agentId: taskMembers.agentId })
     .from(taskMembers)

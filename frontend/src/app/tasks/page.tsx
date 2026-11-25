@@ -169,7 +169,8 @@ function BoardPage() {
       key={task.id}
       draggableId={task.id}
       index={index}
-      isDragDisabled={task.status === 'done' || task.status === 'cancelled'}
+      // A workshop's status follows its phases; only tasks outside one move by hand.
+      isDragDisabled={task.playbook !== 'legacy' || task.status === 'done' || task.status === 'cancelled'}
     >
       {(dragProvided, dragSnapshot) => (
         <div
@@ -185,7 +186,7 @@ function BoardPage() {
               setOpenTask(i);
             }}
             onToggleBlocked={
-              task.status === 'in_progress' || task.status === 'blocked'
+              task.playbook === 'legacy' && (task.status === 'in_progress' || task.status === 'blocked')
                 ? toggleBlocked
                 : undefined
             }
@@ -324,6 +325,7 @@ function BoardPage() {
 
       {creating && (
         <NewTaskModal
+          agents={agents}
           repositories={repositories}
           initialRepositoryId={repositoryFilter || undefined}
           onClose={() => setCreating(false)}

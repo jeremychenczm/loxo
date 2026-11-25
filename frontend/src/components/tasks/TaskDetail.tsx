@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Agent } from '@/lib/agents';
-import { ActionRequired } from './ActionRequired';
+import { ActionRequired, NOTE_CHOICES } from './ActionRequired';
+import { WorkshopPanel } from './WorkshopPanel';
 import { BracketButton, CircularStamp, PAPER, Rule, TornEdge, formatTime } from './task-detail-parts';
 import {
   CLIENT_TRANSITIONS,
@@ -25,6 +26,7 @@ import {
 import { answerRequest, fetchOpenRequests, type HumanRequest } from '@/lib/human-requests';
 import { ACTIVE_RUN_STATUSES, fetchRuns, wakeTask, type Run, type RunStatus } from '@/lib/runs';
 import { fetchTaskWorkspace, reconcileTaskWorkspace, type TaskWorkspace } from '@/lib/workspaces';
+import { PHASE_LABEL, fetchWorkshop, startWorkshop, stopWorkshop, type WorkshopView } from '@/lib/workshop';
 
 const RUN_STATUS_TEXT: Record<RunStatus, string> = {
   queued: 'text-pixel-gray',
@@ -111,6 +113,7 @@ export function TaskDetail({
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [requests, setRequests] = useState<HumanRequest[]>([]);
   const [workspace, setWorkspace] = useState<TaskWorkspace | null>(null);
+  const [workshop, setWorkshop] = useState<WorkshopView | null>(null);
   const [answering, setAnswering] = useState(false);
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -151,6 +154,7 @@ export function TaskDetail({
     setApprovals(decisions);
     setRequests(pending);
     setWorkspace(worktree);
+    setWorkshop(fetched.playbook === 'legacy' ? null : (await fetchWorkshop(taskId)).workshop);
   }, [taskId]);
 
   useEffect(() => {
@@ -159,15 +163,17 @@ export function TaskDetail({
 
   // Live runs settle asynchronously; keep the ticket fresh while one is
   // hot, and let the board behind track the agent-driven moves too.
+  // A workshop under way moves on its own; follow it the same way.
+  const workshopLive = task !== null && task.playbook !== 'legacy' && task.phase !== null && task.phase !== 'done' && task.phase !== 'stopped';
   useEffect(() => {
-    if (!runs.some((r) => ACTIVE_RUN_STATUSES.includes(r.status))) return;
+    if (!workshopLive && !runs.some((r) => ACTIVE_RUN_STATUSES.includes(r.status))) return;
     const t = setTimeout(() => {
       void load()
         .then(() => onChanged())
         .catch(() => undefined);
     }, 2000);
     return () => clearTimeout(t);
-  }, [runs, load, onChanged]);
+  }, [runs, load, onChanged, workshopLive]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -209,9 +215,13 @@ export function TaskDetail({
 
   const feeding = printEntrance && !fed;
 
-  const meta = STATUS_META[task.status];
-  const legalMoves = CLIENT_TRANSITIONS[task.status].filter((s) => s !== 'cancelled');
-  const canCancel = CLIENT_TRANSITIONS[task.status].includes('cancelled');
+  const isWorkshop = task.playbook !== 'legacy';
+  const started = task.phase !== null;
+  const meta = isWorkshop && task.phase ? { ...STATUS_META[task.status], label: PHASE_LABEL[task.phase] } : STATUS_META[task.status];
+  // A workshop's status follows its phases; only tasks outside one move by hand.
+  const legalMoves = isWorkshop ? [] : CLIENT_TRANSITIONS[task.status].filter((s) => s !== 'cancelled');
+  const canCancel = !isWorkshop && CLIENT_TRANSITIONS[task.status].includes('cancelled');
+  const canStop = isWorkshop && workshopLive;
   const agentName = (id: string | null) => agents.find((a) => a.id === id)?.name ?? 'agent';
   const orderNo = `ORD-${String(task.number).padStart(4, '0')}`;
   const agentVerdicts = turns.filter((t) => reviewDecisionOf(t) !== null);
@@ -280,12 +290,24 @@ export function TaskDetail({
   const answer = (request: HumanRequest, choice: string) => {
     if (
       choice === 'discard' &&
-      !window.confirm('Discard what the interrupted run changed and put the worktree back the way it found it?')
+      !window.confirm('Discard what the run changed and put the worktree back the way it found it?')
     ) {
       return;
     }
+    let note: string | undefined;
+    if (NOTE_CHOICES.has(choice)) {
+      const written = window.prompt(choice === 'request_changes' ? 'What should change?' : 'A note for the member (optional)');
+      if (written === null) return;
+      note = written.trim() || undefined;
+      if (choice === 'request_changes' && !note) return;
+    }
     setAnswering(true);
-    void mutate(() => answerRequest(request.id, choice)).finally(() => setAnswering(false));
+    void mutate(() => answerRequest(request.id, choice, note)).finally(() => setAnswering(false));
+  };
+
+  const start = () => void mutate(() => startWorkshop(task.id));
+  const stop = () => {
+    if (window.confirm(`Stop the workshop on ${orderNo}? Its members are told to stop.`)) void mutate(() => stopWorkshop(task.id));
   };
 
   const reconcile = () => {
@@ -315,7 +337,7 @@ export function TaskDetail({
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-pixel-black/40" onClick={onClose} />
       <div
-        className="relative flex max-h-[90vh] w-[470px] flex-col"
+        className={`relative flex max-h-[90vh] ${isWorkshop ? 'w-[min(680px,100%)]' : 'w-[470px]'} flex-col`}
         style={{ filter: 'drop-shadow(3px 5px 0px rgba(17,17,17,0.25))' }}
       >
         {feeding && (
@@ -415,6 +437,7 @@ export function TaskDetail({
                 value={task.leadAgentId ?? ''}
                 onChange={(e) => changeLead(e.target.value)}
                 className={VALUE_SELECT}
+                disabled={isWorkshop && started}
               >
                 <option value="">None</option>
                 {agents.map((a) => (
@@ -424,12 +447,12 @@ export function TaskDetail({
                 ))}
               </select>
             </Row>
-            <Row label="Reviewers">
+            <Row label={isWorkshop ? 'Members' : 'Reviewers'}>
               <select
                 value=""
                 onChange={(e) => e.target.value && setReviewers([...reviewers, e.target.value])}
                 className={VALUE_SELECT}
-                disabled={candidates.length === 0}
+                disabled={candidates.length === 0 || (isWorkshop && started)}
               >
                 <option value="">{candidates.length === 0 ? '-' : '+ add'}</option>
                 {candidates.map((a) => (
@@ -446,8 +469,9 @@ export function TaskDetail({
                     key={id}
                     type="button"
                     onClick={() => setReviewers(reviewers.filter((r) => r !== id))}
-                    className="border border-dashed border-pixel-gray/60 px-1.5 font-pixel text-xs text-pixel-black hover:border-pixel-red hover:text-pixel-red"
-                    title="Remove reviewer"
+                    disabled={isWorkshop && started}
+                    className="border border-dashed border-pixel-gray/60 px-1.5 font-pixel text-xs text-pixel-black hover:border-pixel-red hover:text-pixel-red disabled:pointer-events-none"
+                    title={isWorkshop ? 'Remove member' : 'Remove reviewer'}
                   >
                     {agentName(id)} ×
                   </button>
@@ -470,6 +494,16 @@ export function TaskDetail({
             placeholder="(none)"
             className="w-full resize-y border border-transparent bg-transparent font-pixel text-sm leading-relaxed text-pixel-black hover:border-pixel-gray/40 focus:border-pixel-black focus:outline-none"
           />
+
+          {isWorkshop && !started && (
+            <div className="mt-2 flex items-center justify-between">
+              <p className="font-pixel text-[10px] uppercase text-pixel-gray">
+                {task.playbook === 'solo' ? 'One member builds it' : 'The members explore, plan, build, review and sign off'}
+              </p>
+              <BracketButton onClick={start}>START WORKSHOP</BracketButton>
+            </div>
+          )}
+          {workshop && started && <WorkshopPanel taskId={task.id} workshop={workshop} agentName={agentName} />}
 
           <Rule dashed />
 
@@ -525,7 +559,7 @@ export function TaskDetail({
             <p className="font-pixel text-[10px] uppercase tracking-[0.2em] text-pixel-gray">
               Runs
             </p>
-            {task.leadAgentId && (
+            {task.leadAgentId && !isWorkshop && (
               <BracketButton
                 onClick={wakeLead}
                 disabled={runs.some((r) => ACTIVE_RUN_STATUSES.includes(r.status))}
@@ -583,6 +617,8 @@ export function TaskDetail({
             )}
           </div>
 
+          {!isWorkshop && (
+          <>
           <Rule dashed />
 
           {/* Review verdicts */}
@@ -647,6 +683,8 @@ export function TaskDetail({
               </div>
             </div>
           )}
+          </>
+          )}
 
           <Rule dashed />
 
@@ -655,6 +693,7 @@ export function TaskDetail({
             {canCancel && (
               <BracketButton onClick={cancelTask}>CANCEL TASK</BracketButton>
             )}
+            {canStop && <BracketButton onClick={stop}>STOP WORKSHOP</BracketButton>}
             <BracketButton danger onClick={() => void removeTask()}>
               DELETE
             </BracketButton>

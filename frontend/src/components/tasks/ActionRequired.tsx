@@ -10,7 +10,26 @@ const CHOICE_META: Record<string, { label: string; hint: string; danger?: boolea
   stop: { label: 'STOP', hint: 'end the run; the workspace stays locked until you reconcile it' },
   allow: { label: 'ALLOW', hint: 'let the agent go ahead' },
   deny: { label: 'DENY', hint: 'refuse; the agent carries on without it', danger: true },
+  retry: { label: 'RETRY', hint: 'try again; you can leave a note for the member' },
+  skip: { label: 'SKIP', hint: 'go on without it', danger: true },
+  proceed: { label: 'GO AHEAD', hint: 'build it without the skipped work' },
+  keep: { label: 'KEEP CHANGES', hint: 'take the worktree as it is and go on' },
+  another_round: { label: 'ANOTHER ROUND', hint: 'fix the accepted findings once more' },
+  sign_off: { label: 'SIGN OFF AS IS', hint: 'go to sign-off with the known issues' },
+  approve: { label: 'APPROVE & MERGE', hint: 'merge this candidate into the base branch' },
+  request_changes: { label: 'REQUEST CHANGES', hint: 'say what to change; the owners fix it before you are asked again', danger: true },
 };
+
+/** Choices that carry a note for the members. */
+export const NOTE_CHOICES = new Set(['retry', 'request_changes']);
+
+const REASSIGN = 'reassign:';
+
+/** A choice's button label; reassignments name the member. */
+export function choiceLabel(choice: string, agentName: (id: string | null) => string): string {
+  if (choice.startsWith(REASSIGN)) return `REASSIGN TO ${agentName(choice.slice(REASSIGN.length)).toUpperCase()}`;
+  return CHOICE_META[choice]?.label ?? choice.toUpperCase();
+}
 
 function count(value: unknown, noun: string): string | null {
   return typeof value === 'number' ? `${value} ${noun}${value === 1 ? '' : 's'}` : null;
@@ -54,7 +73,7 @@ export function ActionRequired({ requests, workspace, agentName, busy, onAnswer,
                 return (
                   <span key={choice} title={meta.hint}>
                     <BracketButton danger={meta.danger} disabled={busy} onClick={() => onAnswer(request, choice)}>
-                      {meta.label}
+                      {choiceLabel(choice, agentName)}
                     </BracketButton>
                   </span>
                 );
@@ -135,5 +154,83 @@ function RequestSummary({ request, agentName }: { request: HumanRequest; agentNa
     );
   }
 
-  return <p className="text-sm uppercase text-pixel-black">{request.kind.replace('_', ' ')}</p>;
+  const who = (id: unknown) => agentName(text(id)).toUpperCase();
+  const pkg = text(p.packageKey);
+  switch (request.kind) {
+    case 'package_blocked': {
+      const cause: Record<string, string> = {
+        blocked: `${who(p.agentId)} reported it blocked`,
+        failed: `${who(p.agentId)}'s run failed`,
+        cancelled: `${who(p.agentId)} ran out of time`,
+        no_report: `${who(p.agentId)} gave no report, even asked again`,
+        operation_failed: `the platform could not ${String(p.operation ?? 'finish an operation').replace('_', ' ')}`,
+        owner_removed: 'its owner was removed',
+        owner_skipped: 'its owner no longer takes part',
+        dependency_skipped: `it depends on ${Array.isArray(p.dependencies) ? p.dependencies.join(', ') : 'a package'}, which was skipped`,
+      };
+      return (
+        <>
+          <p className="text-sm text-pixel-black">PACKAGE {pkg?.toUpperCase()} CANNOT GO ON</p>
+          <p className="text-xs text-pixel-gray">{cause[String(p.cause)] ?? String(p.cause)}.</p>
+          {text(p.reason) && <p className="break-words text-xs text-pixel-black">&quot;{text(p.reason)}&quot;</p>}
+        </>
+      );
+    }
+    case 'workspace_recovery':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">WORKTREE OF {who(p.agentId)} LOCKED</p>
+          <p className="text-xs text-pixel-gray">A run there lost its owner; its agent may have kept writing. Keep what is there, or put it back.</p>
+        </>
+      );
+    case 'member_failed':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">{who(p.agentId)} FAILED IN {String(p.phase ?? '').toUpperCase()}</p>
+          <p className="text-xs text-pixel-gray">It gave no usable report ({String(p.outcome ?? 'no report')}).</p>
+        </>
+      );
+    case 'plan_dispute':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">PLAN STILL DISPUTED</p>
+          <p className="text-xs text-pixel-gray">Members still object to plan version {String(p.version ?? '')} after its revision.</p>
+        </>
+      );
+    case 'fix_limit':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">FIX LIMIT REACHED</p>
+          <p className="text-xs text-pixel-gray">{count(p.accepted, 'accepted finding')} still to fix after {String(p.cycle ?? '')} cycles.</p>
+        </>
+      );
+    case 'approval':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">APPROVE CANDIDATE {String(p.version ?? '')}?</p>
+          <p className="text-xs text-pixel-gray">
+            {p.candidateId ? 'Every member signed it; approving merges it into the base branch.' : 'Approve the members\' work to finish the workshop.'}
+            {typeof p.knownIssues === 'number' && p.knownIssues > 0 ? ` ${count(p.knownIssues, 'known issue')} remain.` : ''}
+          </p>
+        </>
+      );
+    case 'input':
+      return (
+        <>
+          <p className="text-sm text-pixel-black">QUESTION{Array.isArray(p.questions) && p.questions.length > 1 ? 'S' : ''}</p>
+          {(Array.isArray(p.questions) ? (p.questions as { agentId?: string; question?: string }[]) : [{ agentId: text(p.agentId) ?? undefined, question: text(p.question) ?? '' }]).map((q, i) => (
+            <p key={i} className="break-words text-xs text-pixel-black">
+              {who(q.agentId)}: {q.question}
+            </p>
+          ))}
+        </>
+      );
+    default:
+      return (
+        <>
+          <p className="text-sm uppercase text-pixel-black">{request.kind.replace('_', ' ')}</p>
+          {text(p.error) && <p className="break-words text-xs text-pixel-gray">{text(p.error)}</p>}
+        </>
+      );
+  }
 }

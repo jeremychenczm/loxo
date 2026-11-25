@@ -29,6 +29,7 @@ import {
 } from './tasks.service';
 import { addHumanTurn, listTurns } from './turns.service';
 import { startWorkshop, stopWorkshop } from '../workshop/workshop.service';
+import { workshopDiff, workshopView } from '../workshop/view';
 
 export const tasksRouter = Router();
 tasksRouter.use(requireAuth);
@@ -227,6 +228,23 @@ tasksRouter.post('/:id/start', async (req: AuthedRequest, res, next) => {
   try {
     const task = await startWorkshop(req.auth!.userId, String(req.params.id));
     res.status(202).json({ task: await toTaskView(task) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+tasksRouter.get('/:id/workshop', async (req: AuthedRequest, res, next) => {
+  try {
+    res.json({ workshop: await workshopView(req.auth!.userId, String(req.params.id)) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+tasksRouter.get('/:id/workshop/diff', async (req: AuthedRequest, res, next) => {
+  try {
+    const packageKey = typeof req.query.package === 'string' && req.query.package ? req.query.package : undefined;
+    res.json(await workshopDiff(req.auth!.userId, String(req.params.id), packageKey));
   } catch (error) {
     next(error);
   }

@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import type { Agent } from '@/lib/agents';
 import type { Repository } from '@/lib/repositories';
 import { createTask, type Task } from '@/lib/tasks';
 import { BracketButton, PAPER, Rule, TornEdge } from './task-detail-parts';
 
 interface NewTaskModalProps {
   repositories: Repository[];
+  agents: Agent[];
   /** Preselected repository, e.g. the board's active filter. */
   initialRepositoryId?: string;
   onClose: () => void;
@@ -18,6 +20,7 @@ const FIELD =
 
 export function NewTaskModal({
   repositories,
+  agents,
   initialRepositoryId,
   onClose,
   onCreated,
@@ -25,6 +28,12 @@ export function NewTaskModal({
   const [title, setTitle] = useState('');
   const [brief, setBrief] = useState('');
   const [repositoryId, setRepositoryId] = useState(initialRepositoryId ?? '');
+  const [playbook, setPlaybook] = useState<'build' | 'solo'>('build');
+  const [leadAgentId, setLeadAgentId] = useState('');
+  const [memberAgentIds, setMemberAgentIds] = useState<string[]>([]);
+  // The lead is always a member; solo has the lead alone.
+  const roster = playbook === 'solo' ? (leadAgentId ? [leadAgentId] : []) : [...new Set([leadAgentId, ...memberAgentIds].filter(Boolean))];
+  const ready = playbook === 'solo' ? roster.length === 1 : roster.length >= 2;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -36,7 +45,7 @@ export function NewTaskModal({
 
   const print = async () => {
     const trimmed = title.trim();
-    if (!trimmed || submitting) return;
+    if (!trimmed || submitting || !ready) return;
     setSubmitting(true);
     setError('');
     try {
@@ -44,6 +53,9 @@ export function NewTaskModal({
         title: trimmed,
         ...(brief.trim() ? { brief: brief.trim() } : {}),
         ...(repositoryId ? { repositoryId } : {}),
+        playbook,
+        leadAgentId,
+        memberAgentIds: roster,
       });
       onCreated(task);
     } catch (err) {
@@ -119,6 +131,50 @@ export function NewTaskModal({
             </div>
           </div>
 
+          <div className="mt-3 flex gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="mb-1 font-pixel text-[10px] uppercase tracking-[0.2em] text-pixel-gray">Crew</p>
+              <select value={playbook} onChange={(e) => setPlaybook(e.target.value as 'build' | 'solo')} className={FIELD} aria-label="Playbook">
+                <option value="build">Team: explore, plan, build, review</option>
+                <option value="solo">Solo: one agent builds it</option>
+              </select>
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="mb-1 font-pixel text-[10px] uppercase tracking-[0.2em] text-pixel-gray">Lead</p>
+              <select value={leadAgentId} onChange={(e) => setLeadAgentId(e.target.value)} className={FIELD} aria-label="Lead">
+                <option value="">Choose an agent</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {playbook === 'build' && (
+            <div className="mt-3">
+              <p className="mb-1 font-pixel text-[10px] uppercase tracking-[0.2em] text-pixel-gray">Members (two or more with the lead)</p>
+              <div className="flex flex-wrap gap-2">
+                {agents
+                  .filter((a) => a.id !== leadAgentId)
+                  .map((a) => (
+                    <label key={a.id} className="flex items-center gap-1 font-pixel text-xs text-pixel-black">
+                      <input
+                        type="checkbox"
+                        checked={memberAgentIds.includes(a.id)}
+                        onChange={(e) =>
+                          setMemberAgentIds((ids) => (e.target.checked ? [...ids, a.id] : ids.filter((id) => id !== a.id)))
+                        }
+                      />
+                      {a.name}
+                    </label>
+                  ))}
+                {agents.length === 0 && <span className="font-pixel text-xs text-pixel-gray">Create agents first.</span>}
+              </div>
+            </div>
+          )}
+
           {error && (
             <p className="mt-2 text-center font-pixel text-[10px] uppercase text-pixel-red">
               ! {error}
@@ -132,7 +188,7 @@ export function NewTaskModal({
           </p>
 
           <div className="my-2 flex justify-center gap-4">
-            <BracketButton onClick={() => void print()} disabled={!title.trim() || submitting}>
+            <BracketButton onClick={() => void print()} disabled={!title.trim() || submitting || !ready}>
               {submitting ? 'PRINTING...' : 'PRINT TICKET'}
             </BracketButton>
             <BracketButton onClick={onClose}>DISCARD</BracketButton>

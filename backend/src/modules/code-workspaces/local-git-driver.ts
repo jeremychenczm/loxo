@@ -816,6 +816,13 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     return { head: line(await runGit(worktreePath, ['rev-parse', 'HEAD'])) };
   }
 
+  /** The unified diff between two commits, cut to `maxBytes`. */
+  async diffCommits(repositoryRoot: string, from: string, to: string, maxBytes: number): Promise<{ diff: string; truncated: boolean }> {
+    const out = await runGit(repositoryRoot, ['diff', '--no-ext-diff', '--no-color', assertCommitId(from), assertCommitId(to), '--']);
+    const truncated = out.length > maxBytes;
+    return { diff: (truncated ? out.subarray(0, maxBytes) : out).toString('utf8'), truncated };
+  }
+
   /** The commit a local branch points at. */
   async branchHead(repositoryRoot: string, branch: string): Promise<string> {
     const ref = assertSafeRefName(branch);

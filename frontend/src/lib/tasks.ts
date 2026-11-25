@@ -1,4 +1,5 @@
 import { apiFetch } from './api';
+import type { Playbook, WorkshopPhase } from './workshop';
 
 export type TaskStatus =
   | 'backlog'
@@ -19,6 +20,11 @@ export interface Task {
   leadAgentId: string | null;
   /** Active members in speaking order; the lead is among them. */
   memberAgentIds: string[];
+  /** build and solo are workshops; legacy tasks are run by hand. */
+  playbook: Playbook;
+  /** Null until a workshop starts. */
+  phase: WorkshopPhase | null;
+  cycle: number;
   boardOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -85,6 +91,7 @@ export function createTask(input: {
   crewId?: string;
   leadAgentId?: string;
   memberAgentIds?: string[];
+  playbook?: Exclude<Playbook, 'legacy'>;
 }) {
   return apiFetch<{ task: Task }>('/api/tasks', {
     method: 'POST',

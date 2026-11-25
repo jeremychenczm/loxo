@@ -1,6 +1,18 @@
 import { apiFetch } from './api';
 
-export type HumanRequestKind = 'input' | 'permission' | 'retry' | 'budget' | 'base_drift';
+export type HumanRequestKind =
+  | 'input'
+  | 'permission'
+  | 'retry'
+  | 'budget'
+  | 'base_drift'
+  | 'member_failed'
+  | 'engine_error'
+  | 'plan_dispute'
+  | 'package_blocked'
+  | 'workspace_recovery'
+  | 'fix_limit'
+  | 'approval';
 export type HumanRequestStatus = 'open' | 'answered' | 'expired' | 'cancelled';
 
 export interface HumanRequest {
@@ -20,9 +32,9 @@ export function fetchOpenRequests(taskId: string) {
   return apiFetch<{ requests: HumanRequest[] }>(`/api/human-requests?taskId=${taskId}&status=open`);
 }
 
-export function answerRequest(requestId: string, choice: string) {
+export function answerRequest(requestId: string, choice: string, note?: string) {
   return apiFetch<{ request: HumanRequest }>(`/api/human-requests/${requestId}/answer`, {
     method: 'POST',
-    body: JSON.stringify({ choice }),
+    body: JSON.stringify({ choice, ...(note ? { note } : {}) }),
   });
 }

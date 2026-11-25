@@ -168,6 +168,31 @@ describe('sign-off, approval and merge', () => {
     expect(legacy.status).toBe(409);
     expect(legacy.body.code).toBe('workshop_task');
 
+    // What a person sees before approving: everything, with names, and the diffs from the repository.
+    const view = (await request(app).get(`/api/tasks/${taskId}/workshop`).set(auth())).body.workshop;
+    expect(view).toMatchObject({ playbook: 'build', phase: 'approval', cycle: 0, plan: { version: 1, summary: 'Two packages.' } });
+    expect(view.members.map((m: { name: string; lead: boolean; activity: unknown }) => [m.name, m.lead, m.activity])).toEqual([
+      [names[0], true, null],
+      [names[1], false, null],
+    ]);
+    expect(view.packages.map((p: { key: string; status: string }) => [p.key, p.status])).toEqual([
+      ['api', 'integrated'],
+      ['ui', 'integrated'],
+    ]);
+    expect(view.candidates).toMatchObject([{ id: c!.id, version: 1, status: 'passed', checks: [] }]);
+    expect(view.signoffs).toHaveLength(2);
+    expect(view.reports.map((r: { purpose: string }) => r.purpose)).toEqual(
+      expect.arrayContaining(['explore', 'plan', 'plan_review', 'build', 'verify', 'sign_off'])
+    );
+    const apiDiff = (await request(app).get(`/api/tasks/${taskId}/workshop/diff?package=api`).set(auth())).body;
+    expect(apiDiff).toMatchObject({ truncated: false });
+    expect(apiDiff.diff).toContain(`+api by ${names[0]}`);
+    expect(apiDiff.diff).not.toContain('ui.txt');
+    const whole = (await request(app).get(`/api/tasks/${taskId}/workshop/diff`).set(auth())).body;
+    expect(whole.to).toBe(c!.commit);
+    expect(whole.diff).toContain('api.txt');
+    expect(whole.diff).toContain('ui.txt');
+
     await answer(asked!.id, 'approve', 'Looks good.');
     const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
     expect(task).toMatchObject({ phase: 'done', status: 'done' });

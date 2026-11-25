@@ -1,6 +1,7 @@
 'use client';
 
 import { STATUS_META, type Task } from '@/lib/tasks';
+import { PHASE_LABEL } from '@/lib/workshop';
 
 const PAPER = '#FDFCF7';
 
@@ -47,6 +48,11 @@ export function TaskCard({ task, onToggleBlocked, onOpen, dragging = false }: Ta
             {blocked && (
               <span className="bg-pixel-red px-1 font-pixel text-[10px] uppercase tracking-wide text-pixel-white">
                 Blocked
+              </span>
+            )}
+            {task.playbook !== 'legacy' && (
+              <span className="border border-pixel-black px-1 font-pixel text-[10px] uppercase tracking-wide text-pixel-black">
+                {task.phase ? PHASE_LABEL[task.phase] : task.playbook === 'solo' ? 'Solo' : 'Team'}
               </span>
             )}
           </div>
