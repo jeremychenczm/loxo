@@ -8,7 +8,7 @@ import { candidates, checkRuns, findings, platformOps, tasks, workspaces, type R
 import { createApp } from '../src/http/app';
 import { workspaceBranchName } from '../src/modules/code-workspaces/branch-name';
 import { drainRunsForTests, startQueuedRuns } from '../src/modules/runs/wake';
-import { checksDigest, MAX_CHECK_LOG_BYTES } from '../src/modules/workshop/checks';
+import { batchLine, checksDigest, MAX_CHECK_LOG_BYTES, runCheckCommand } from '../src/modules/workshop/checks';
 import { requestPlatformOp, setPlatformRetryBackoffForTests } from '../src/modules/workshop/platform-ops';
 import { git, initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 
@@ -148,6 +148,20 @@ describe('candidates', () => {
     expect(op).toMatchObject({ status: 'failed' });
     expect(op.error).toContain('uncommitted changes');
     expect(await db.select().from(candidates).where(eq(candidates.taskId, taskId))).toEqual([]);
+  });
+});
+
+describe('check commands', () => {
+  it('keeps percent signs as a prompt would when written to a batch file', () => {
+    expect(batchLine('git log -1 --format=%H', {})).toBe('git log -1 --format=%%H');
+    expect(batchLine('echo 100% done %%', {})).toBe('echo 100%% done %%%%');
+    expect(batchLine('echo %Home% %HOMEX% %home:~0,3% %1', { HOME: 'x' })).toBe('echo %Home% %%HOMEX%% %home:~0,3% %%1');
+  });
+
+  it('runs a command with percent signs as typed', { timeout: T }, async () => {
+    const ran = await runCheckCommand({ command: node("console.log('%H|100%|%LOXO_UNSET_VARIABLE%')"), cwd: sandbox, timeoutMs: 30_000 });
+    expect(ran.exitCode).toBe(0);
+    expect(ran.log.trim()).toBe('%H|100%|%LOXO_UNSET_VARIABLE%');
   });
 });
 

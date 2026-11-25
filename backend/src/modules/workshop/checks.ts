@@ -59,6 +59,19 @@ export interface CommandResult {
 }
 
 /**
+ * A command as cmd.exe runs it typed at a prompt, written for a batch file.
+ * A batch file drops a lone % and reads %0-%9 as its arguments, so every %
+ * is doubled except around the name of a variable `env` defines, which the
+ * batch file expands just as the prompt would.
+ */
+export function batchLine(command: string, env: Record<string, string>): string {
+  const defined = new Set(Object.keys(env).map((name) => name.toUpperCase()));
+  return command.replace(/%([^%\r\n]*)%|%/g, (match, name: string | undefined) =>
+    name && defined.has(name.split(':')[0]!.toUpperCase()) ? match : match.replace(/%/g, '%%')
+  );
+}
+
+/**
  * Runs one shell command in `cwd` with the system environment only, under
  * the launcher when there is one so the whole tree ends with this backend,
  * and kills the tree at the deadline or when `signal` aborts. The command is
@@ -72,8 +85,9 @@ export async function runCheckCommand(input: {
   onLaunch?: (identity: { pid: number; tag: string } | null) => Promise<void>;
 }): Promise<CommandResult> {
   const windows = process.platform === 'win32';
+  const env = childEnv('tool');
   const script = path.join(os.tmpdir(), `loxo-check-${randomBytes(8).toString('hex')}.${windows ? 'cmd' : 'sh'}`);
-  fs.writeFileSync(script, windows ? `@echo off\r\n${input.command}\r\n` : `${input.command}\n`);
+  fs.writeFileSync(script, windows ? `@echo off\r\n${batchLine(input.command, env)}\r\n` : `${input.command}\n`);
   const shell = windows
     ? { command: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/c', script] }
     : { command: '/bin/sh', args: [script] };
@@ -95,7 +109,7 @@ export async function runCheckCommand(input: {
   try {
     const child = spawn(launch.command, launch.args, {
       cwd: input.cwd,
-      env: childEnv('tool'),
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: !windows,
       windowsHide: true,
