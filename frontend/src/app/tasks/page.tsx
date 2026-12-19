@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Columns3, LayoutList, Plus, RotateCw, X } from 'lucide-react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
@@ -8,7 +8,6 @@ import { useShellData } from '@/components/shell/ShellData';
 import { BoardCard } from '@/components/tasks/BoardCard';
 import { NewTaskModal } from '@/components/tasks/NewTaskModal';
 import { TaskBoard } from '@/components/tasks/TaskBoard';
-import { TaskDetail } from '@/components/tasks/TaskDetail';
 import { TaskList } from '@/components/tasks/TaskList';
 import { Button, IconButton, LinkButton } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Controls';
@@ -48,15 +47,19 @@ function TasksBoardPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { repo: repoFilter, needsYou: needsYouOnly } = boardFilterOf(searchParams);
-  const openTaskId = searchParams.get('task');
+  const legacyTaskId = searchParams.get('task');
   const creating = searchParams.get('new') === '1';
   const { tasks, tasksLoaded, tasksError, needsYou, agents, repositories, refresh } = useShellData();
 
   // Rendered only after the auth store rehydrates on the client, so storage is readable.
   const [view, setView] = useState<View>(() => (window.localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'board'));
   const [moving, setMoving] = useState<ReadonlyMap<string, TaskStatus>>(new Map());
-  const [printEntrance, setPrintEntrance] = useState(false);
   const [error, setError] = useState('');
+
+  // Task links used to open a dialog on the board; send them to the task page.
+  useEffect(() => {
+    if (legacyTaskId) router.replace(`/tasks/${legacyTaskId}`);
+  }, [legacyTaskId, router]);
 
   const agentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const repositoriesById = useMemo(() => new Map(repositories.map((r) => [r.id, r])), [repositories]);
@@ -74,8 +77,8 @@ function TasksBoardPage() {
     (changes: Record<string, string | null>) => withQuery(pathname, searchParams, changes),
     [pathname, searchParams]
   );
-  const taskHref = (task: Task) => hrefWith({ task: task.id, new: null });
-  const newTaskHref = hrefWith({ new: '1', task: null });
+  const taskHref = (task: Task) => `/tasks/${task.id}`;
+  const newTaskHref = hrefWith({ new: '1' });
   const locationOf = (task: Task) => codeLocationOf(task, repositoriesById);
   const showRepository = !repoFilter;
   const noteFor = (task: Task) => noteOf(task, needsYou.get(task.id));
@@ -125,7 +128,6 @@ function TasksBoardPage() {
   const repositoryLabel =
     repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoriesById.get(repoFilter)?.name ?? 'Repository'}` : null;
   const title = needsYouOnly ? 'Needs you' : (repositoryLabel ?? 'All tasks');
-  const openTask = openTaskId ? tasks.find((t) => t.id === openTaskId) : undefined;
   const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
 
   return (
@@ -208,26 +210,9 @@ function TasksBoardPage() {
           initialRepositoryId={repoFilter && repoFilter !== 'none' ? repoFilter : undefined}
           onClose={() => router.replace(hrefWith({ new: null }), { scroll: false })}
           onCreated={(task) => {
-            setPrintEntrance(true);
-            router.replace(hrefWith({ new: null, task: task.id }), { scroll: false });
             void refresh();
+            router.push(`/tasks/${task.id}`);
           }}
-        />
-      )}
-
-      {openTaskId && (
-        <TaskDetail
-          key={openTaskId}
-          taskId={openTaskId}
-          printEntrance={printEntrance}
-          repositoryName={openTask?.repositoryId ? repositoriesById.get(openTask.repositoryId)?.name : undefined}
-          agents={agents}
-          onClose={() => {
-            setPrintEntrance(false);
-            router.replace(hrefWith({ task: null }), { scroll: false });
-            void refresh();
-          }}
-          onChanged={() => void refresh()}
         />
       )}
     </div>
