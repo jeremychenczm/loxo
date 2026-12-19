@@ -228,6 +228,9 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
     window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? 'open' : 'closed');
   }, [sidebarOpen]);
 
+  // Development sheets render bare, outside the app shell.
+  if (pathname.startsWith('/dev/')) return <>{children}</>;
+
   const traditionalShellActive = isDesktopViewport;
   const sidebarEnabled = traditionalShellActive && !isRouteGuardBlocking;
   const effectiveSidebarOpen = sidebarEnabled && sidebarOpen;

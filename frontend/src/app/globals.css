@@ -19,14 +19,10 @@
   --pixel-green: #2f8a4c;
   --pixel-amber: #f2b03d;
   --pixel-red: #c94141;
-  /* UI text is Inter (injected by next/font as --font-sans); the pixel face
-     survives as the ticket font for task surfaces only. */
-  --font-main: var(--font-sans), Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* UI text is IBM Plex Sans (injected by next/font as --font-sans); the pixel
+     face survives as the ticket font for legacy task surfaces only. */
+  --font-main: var(--font-sans), system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-ticket: 'Departure Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-* {
-  image-rendering: pixelated;
 }
 
 body {
@@ -34,8 +30,9 @@ body {
   font-size: 14px;
   line-height: 1.5;
   background-color: #ffffff;
-  color: var(--pixel-ink);
+  color: #0d0d0d;
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
 .font-pixel {
@@ -154,8 +151,12 @@ body[data-traditional-desktop-mode='true'] main[data-app-main='true'] {
 }
 
 *:focus {
-  outline: 2px solid #111111;
-  outline-offset: 1px;
+  outline: none;
+}
+
+*:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 2px;
 }
 
 header {

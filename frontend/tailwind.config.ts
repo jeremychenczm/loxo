@@ -1,17 +1,25 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * Monochrome base with signal accents. Color carries information only:
- * green = healthy/success, red = error/destructive, amber (yellow) = brand
- * accent and busy/pending surfaces with black text, blue resolves to a
- * darker ochre for accent text and accent fills that carry white text,
- * orange is the amber hover step. Everything else stays black/white/gray.
+ * Current design: white and light-gray surfaces, a gray text ramp, and a
+ * single teal accent for primary actions, selection and "needs you" signals.
+ * Red is reserved for errors and destructive actions. The pixel-* colors
+ * belong to the legacy theme and go away with the last old page.
  */
 const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
+        // Current design: white surfaces, gray text ramp, one teal accent.
+        fg: { DEFAULT: '#0D0D0D', 2: '#5D5D5D', 3: '#8F8F8F' },
+        line: { DEFAULT: '#ECECEC', strong: '#E3E3E3' },
+        side: '#F9F9F9',
+        sel: '#ECECEC',
+        chip: '#F3F3F3',
+        accent: { DEFAULT: '#0D9488', ink: '#0F766E', soft: '#CCFBF1', wash: '#F0FDFA' },
+        danger: { DEFAULT: '#B42318', soft: '#FEF3F2' },
+        // Legacy pixel theme; removed once every page has moved over.
         'pixel-black': '#111111',
         'pixel-line': '#E4E4E4',
         'pixel-white': '#FFFFFF',
@@ -30,9 +38,23 @@ const config: Config = {
       },
       fontFamily: {
         pixel: ['"Departure Mono"', 'VT323', 'monospace'],
-        sans: ['var(--font-sans)', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-sans)', 'system-ui', '"Segoe UI"', 'sans-serif'],
+        mono: ['var(--font-mono)', 'ui-monospace', 'Consolas', 'monospace'],
+      },
+      // Named sizes for the current design; the legacy text-xs..text-4xl scale
+      // is overridden in globals.css until the old pages are gone.
+      fontSize: {
+        caption: ['11px', '16px'],
+        meta: ['12px', '16px'],
+        small: ['13px', '18px'],
+        ui: ['14px', '20px'],
+        body: ['15px', '24px'],
+        title: ['18px', '26px'],
+        display: ['24px', '32px'],
       },
       boxShadow: {
+        pop: '0 0 0 1px rgba(0,0,0,0.05), 0 8px 24px rgba(0,0,0,0.08)',
+        seg: '0 1px 2px rgba(0,0,0,0.08)',
         pixel: '0 1px 3px rgba(17,17,17,0.10)',
         'pixel-inset': 'inset 0 1px 2px rgba(17,17,17,0.08)',
         'pixel-sm': '0 1px 2px rgba(17,17,17,0.08)',
