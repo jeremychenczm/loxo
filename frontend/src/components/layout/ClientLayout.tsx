@@ -7,7 +7,7 @@ import { useAuthStore } from '@/store/auth';
 
 const PUBLIC_PATHS = new Set(['/', '/login', '/register']);
 /** Pages already on the new layout; the rest keep the old padding until they move. */
-const OWN_LAYOUT_PATHS = new Set(['/tasks']);
+const ownsLayout = (pathname: string) => pathname === '/tasks' || pathname.startsWith('/tasks/');
 
 export function ClientLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -21,7 +21,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
 
   return (
     <AppShell>
-      {OWN_LAYOUT_PATHS.has(pathname) ? (
+      {ownsLayout(pathname) ? (
         children
       ) : (
         // TODO(ui): drop once every page owns its own layout (U4-U7).
