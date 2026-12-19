@@ -1,4 +1,5 @@
 import type { HumanRequestKind } from './human-requests';
+import type { Repository } from './repositories';
 import { CLIENT_TRANSITIONS, type Task, type TaskStatus } from './tasks';
 import type { WorkshopPhase } from './workshop';
 
@@ -156,4 +157,19 @@ export function noteOf(task: BoardTask, waitingOn?: HumanRequestKind): CardNote 
   if (task.playbook === 'legacy') return STATUS_NOTE[task.status];
   if (task.phase === null) return { text: 'Not started', tone: 'idle' };
   return PHASE_NOTE[task.phase];
+}
+
+/** Where a task's code lives: its repository and the branch it builds on. */
+export interface CodeLocation {
+  repository: string;
+  branch: string;
+}
+
+/** Null when the task has no repository, or its repository is not loaded. */
+export function codeLocationOf(
+  task: { repositoryId: string | null; baseRef: string | null },
+  repositories: ReadonlyMap<string, Pick<Repository, 'name' | 'defaultBranch'>>
+): CodeLocation | null {
+  const repository = task.repositoryId ? repositories.get(task.repositoryId) : undefined;
+  return repository ? { repository: repository.name, branch: task.baseRef ?? repository.defaultBranch } : null;
 }

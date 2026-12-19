@@ -3,23 +3,25 @@
 import Link from 'next/link';
 import { StatusIcon } from '@/components/ui/StatusIcon';
 import type { Agent } from '@/lib/agents';
-import { BOARD_COLUMNS, COLUMN_LABEL, glyphOf, type BoardColumn, type CardNote } from '@/lib/board';
+import { BOARD_COLUMNS, COLUMN_LABEL, glyphOf, type BoardColumn, type CardNote, type CodeLocation } from '@/lib/board';
 import type { Task } from '@/lib/tasks';
 import { shortAge } from '@/lib/time';
-import { CrewFaces, NoteLine } from './BoardCard';
+import { BranchLabel, CrewFaces, NoteLine, RepositoryLabel } from './BoardCard';
 
 /** The same tasks as the board, as one list grouped by column. */
 export function TaskList({
   columns,
   hrefOf,
   noteFor,
-  repositoryNameOf,
+  locationOf,
+  showRepository,
   agents,
 }: {
   columns: Record<BoardColumn, Task[]>;
   hrefOf: (task: Task) => string;
   noteFor: (task: Task) => CardNote;
-  repositoryNameOf: (task: Task) => string | undefined;
+  locationOf: (task: Task) => CodeLocation | null;
+  showRepository: boolean;
   agents: ReadonlyMap<string, Agent>;
 }) {
   return (
@@ -33,7 +35,7 @@ export function TaskList({
           <ul className="border-t border-line">
             {columns[column].map((task) => {
               const note = noteFor(task);
-              const repository = repositoryNameOf(task);
+              const location = locationOf(task);
               return (
                 <li key={task.id} className="border-b border-line">
                   <Link
@@ -44,7 +46,12 @@ export function TaskList({
                     <StatusIcon glyph={glyphOf(task)} hot={note.tone === 'hot'} />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-3">
                       <span className="truncate text-ui font-medium md:max-w-[45%]">{task.title}</span>
-                      {repository && <span className="hidden shrink-0 text-[12.5px] text-fg-3 lg:inline"># {repository}</span>}
+                      {location && (
+                        <span className="hidden min-w-0 items-center gap-3 lg:flex">
+                          {showRepository && <RepositoryLabel name={location.repository} className="shrink-0" />}
+                          <BranchLabel name={location.branch} />
+                        </span>
+                      )}
                       <NoteLine note={note} className="md:ml-auto md:max-w-[34%]" />
                     </span>
                     <span className="hidden w-[96px] shrink-0 justify-end sm:flex">

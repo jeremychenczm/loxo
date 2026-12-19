@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_COLUMNS, columnOf, dropStatus, glyphOf, groupByColumn, noteOf } from './board';
+import { BOARD_COLUMNS, codeLocationOf, columnOf, dropStatus, glyphOf, groupByColumn, noteOf } from './board';
 import type { TaskStatus } from './tasks';
 import type { WorkshopPhase } from './workshop';
 
@@ -150,5 +150,25 @@ describe('glyphOf', () => {
   it('draws review and done', () => {
     expect(glyphOf(workshop('approval'))).toBe('review');
     expect(glyphOf(legacy('done'))).toBe('done');
+  });
+});
+
+describe('codeLocationOf', () => {
+  const repositories = new Map([['r1', { name: 'ledger-api', defaultBranch: 'main' }]]);
+
+  it('falls back to the repository default branch', () => {
+    expect(codeLocationOf({ repositoryId: 'r1', baseRef: null }, repositories)).toEqual({
+      repository: 'ledger-api',
+      branch: 'main',
+    });
+  });
+
+  it('prefers the branch chosen for the task', () => {
+    expect(codeLocationOf({ repositoryId: 'r1', baseRef: 'release/2.4' }, repositories)?.branch).toBe('release/2.4');
+  });
+
+  it('has no location without a known repository', () => {
+    expect(codeLocationOf({ repositoryId: null, baseRef: null }, repositories)).toBeNull();
+    expect(codeLocationOf({ repositoryId: 'gone', baseRef: null }, repositories)).toBeNull();
   });
 });

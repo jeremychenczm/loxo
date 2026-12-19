@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Ban, Check, Clock, GitMerge } from 'lucide-react';
+import { Ban, Check, Clock, Folder, GitBranch, GitMerge } from 'lucide-react';
 import { AgentAvatar } from '@/components/ui/Avatar';
 import { Dot } from '@/components/ui/StatusIcon';
 import type { Agent } from '@/lib/agents';
-import type { CardNote } from '@/lib/board';
+import type { CardNote, CodeLocation } from '@/lib/board';
 import { cx } from '@/lib/cx';
 import type { Task } from '@/lib/tasks';
 import { shortAge } from '@/lib/time';
@@ -48,6 +48,32 @@ export function CrewFaces({ task, agents, size = 22 }: { task: Task; agents: Rea
   );
 }
 
+export function RepositoryLabel({ name, className }: { name: string; className?: string }) {
+  return (
+    <span className={cx('flex min-w-0 items-center gap-1.5', className)}>
+      <Folder size={12} aria-hidden className="shrink-0 text-[#9A9A9A]" />
+      <span className="truncate font-mono text-[11.5px] leading-4 text-[#3D3D3D]">{name}</span>
+    </span>
+  );
+}
+
+export function BranchLabel({ name, className }: { name: string; className?: string }) {
+  return (
+    <span className={cx('flex min-w-0 items-center gap-1.5', className)} title={name}>
+      <GitBranch size={12} aria-hidden className="shrink-0 text-[#9A9A9A]" />
+      <span className="truncate font-mono text-[11.5px] leading-4 text-fg-2">{name}</span>
+    </span>
+  );
+}
+
+function Age({ iso }: { iso: string }) {
+  return (
+    <span className="shrink-0 text-meta text-fg-3" title={new Date(iso).toLocaleString()}>
+      {shortAge(iso)}
+    </span>
+  );
+}
+
 /**
  * A task on the board. The title is a stretched link so the whole card opens
  * the task, while `action` stays separately clickable.
@@ -56,7 +82,8 @@ export function BoardCard({
   task,
   href,
   note,
-  repositoryName,
+  location,
+  showRepository,
   agents,
   dragging = false,
   action,
@@ -64,11 +91,43 @@ export function BoardCard({
   task: Task;
   href: string;
   note: CardNote;
-  repositoryName?: string;
+  /** Null for a task without a repository. */
+  location: CodeLocation | null;
+  /** False when the board already shows a single repository. */
+  showRepository: boolean;
   agents: ReadonlyMap<string, Agent>;
   dragging?: boolean;
   action?: ReactNode;
 }) {
+  const age = <Age iso={task.updatedAt} />;
+  let header: ReactNode = null;
+  if (location && showRepository) {
+    header = (
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-2">
+          <RepositoryLabel name={location.repository} className="mr-auto" />
+          {age}
+        </div>
+        {/* Indented under the repository name, past the folder icon. */}
+        <BranchLabel name={location.branch} className="pl-[18px]" />
+      </div>
+    );
+  } else if (location) {
+    header = (
+      <div className="flex items-center gap-2">
+        <BranchLabel name={location.branch} className="mr-auto" />
+        {age}
+      </div>
+    );
+  } else if (showRepository && !task.repositoryId) {
+    header = (
+      <div className="flex items-center gap-2">
+        <span className="mr-auto text-meta text-fg-3">No repository</span>
+        {age}
+      </div>
+    );
+  }
+
   return (
     <div
       className={cx(
@@ -76,6 +135,7 @@ export function BoardCard({
         dragging ? 'border-line-strong shadow-pop' : 'border-[#E8E8E8] hover:border-[#D9D9D9]'
       )}
     >
+      {header}
       <Link
         href={href}
         scroll={false}
@@ -83,14 +143,11 @@ export function BoardCard({
       >
         {task.title}
       </Link>
-      {repositoryName && <span className="truncate text-[12.5px] text-fg-3"># {repositoryName}</span>}
-      <NoteLine note={note} />
-      <div className="mt-0.5 flex items-center gap-2">
-        <CrewFaces task={task} agents={agents} />
+      <div className="mt-px flex min-h-5 items-center gap-2">
+        <NoteLine note={note} className="mr-auto" />
         {action && <span className="relative z-10">{action}</span>}
-        <span className="ml-auto text-meta text-fg-3" title={new Date(task.updatedAt).toLocaleString()}>
-          {shortAge(task.updatedAt)}
-        </span>
+        <CrewFaces task={task} agents={agents} size={20} />
+        {!header && age}
       </div>
     </div>
   );

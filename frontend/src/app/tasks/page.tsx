@@ -13,7 +13,7 @@ import { TaskList } from '@/components/tasks/TaskList';
 import { Button, IconButton, LinkButton } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Controls';
 import { ApiError } from '@/lib/api';
-import { groupByColumn, noteOf } from '@/lib/board';
+import { codeLocationOf, groupByColumn, noteOf } from '@/lib/board';
 import { boardFilterOf, matchesBoardFilter, withQuery } from '@/lib/nav';
 import { moveTask, type Task, type TaskStatus } from '@/lib/tasks';
 
@@ -59,7 +59,7 @@ function TasksBoardPage() {
   const [error, setError] = useState('');
 
   const agentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
-  const repositoryNames = useMemo(() => new Map(repositories.map((r) => [r.id, r.name])), [repositories]);
+  const repositoriesById = useMemo(() => new Map(repositories.map((r) => [r.id, r])), [repositories]);
 
   // A dragged card shows in its new column until the server confirms or refuses.
   const visible = useMemo(() => {
@@ -76,8 +76,8 @@ function TasksBoardPage() {
   );
   const taskHref = (task: Task) => hrefWith({ task: task.id, new: null });
   const newTaskHref = hrefWith({ new: '1', task: null });
-  const repositoryNameOf = (task: Task) =>
-    repoFilter || !task.repositoryId ? undefined : repositoryNames.get(task.repositoryId);
+  const locationOf = (task: Task) => codeLocationOf(task, repositoriesById);
+  const showRepository = !repoFilter;
   const noteFor = (task: Task) => noteOf(task, needsYou.get(task.id));
 
   const chooseView = (next: View) => {
@@ -123,7 +123,7 @@ function TasksBoardPage() {
     ) : undefined;
 
   const repositoryLabel =
-    repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoryNames.get(repoFilter) ?? 'Repository'}` : null;
+    repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoriesById.get(repoFilter)?.name ?? 'Repository'}` : null;
   const title = needsYouOnly ? 'Needs you' : (repositoryLabel ?? 'All tasks');
   const openTask = openTaskId ? tasks.find((t) => t.id === openTaskId) : undefined;
   const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
@@ -180,7 +180,8 @@ function TasksBoardPage() {
               task={task}
               href={taskHref(task)}
               note={noteFor(task)}
-              repositoryName={repositoryNameOf(task)}
+              location={locationOf(task)}
+              showRepository={showRepository}
               agents={agentsById}
               dragging={dragging}
               action={blockToggle(task)}
@@ -193,7 +194,8 @@ function TasksBoardPage() {
             columns={columns}
             hrefOf={taskHref}
             noteFor={noteFor}
-            repositoryNameOf={repositoryNameOf}
+            locationOf={locationOf}
+            showRepository={showRepository}
             agents={agentsById}
           />
         </div>
@@ -218,7 +220,7 @@ function TasksBoardPage() {
           key={openTaskId}
           taskId={openTaskId}
           printEntrance={printEntrance}
-          repositoryName={openTask?.repositoryId ? repositoryNames.get(openTask.repositoryId) : undefined}
+          repositoryName={openTask?.repositoryId ? repositoriesById.get(openTask.repositoryId)?.name : undefined}
           agents={agents}
           onClose={() => {
             setPrintEntrance(false);

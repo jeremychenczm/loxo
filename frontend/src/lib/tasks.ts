@@ -17,6 +17,8 @@ export interface Task {
   title: string;
   brief: string;
   status: TaskStatus;
+  /** Branch the task builds on and merges into; null means the repository's default branch. */
+  baseRef: string | null;
   leadAgentId: string | null;
   /** Active members in speaking order; the lead is among them. */
   memberAgentIds: string[];
