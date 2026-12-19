@@ -173,7 +173,8 @@ function Frame({ children }: { children: ReactNode }) {
               <Plus size={20} />
             </Link>
           </div>
-          <main data-app-main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0">
+          {/* Pages own their scrolling: drag-and-drop lists allow only one scroll container around them. */}
+          <main className="min-h-0 flex-1 overflow-hidden pb-16 md:pb-0">
             {children}
           </main>
         </div>

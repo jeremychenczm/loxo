@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardFilterOf, boardHref, matchesBoardFilter, sectionOf } from './nav';
+import { boardFilterOf, boardHref, matchesBoardFilter, sectionOf, withQuery } from './nav';
 
 describe('sectionOf', () => {
   it.each([
@@ -49,5 +49,13 @@ describe('matchesBoardFilter', () => {
     expect(matchesBoardFilter(unfiled, { repo: null, needsYou: true }, waiting)).toBe(true);
     expect(matchesBoardFilter(filed, { repo: null, needsYou: true }, waiting)).toBe(false);
     expect(matchesBoardFilter(unfiled, { repo: 'r1', needsYou: true }, waiting)).toBe(false);
+  });
+});
+
+describe('withQuery', () => {
+  it('adds and removes params while keeping the rest', () => {
+    const current = new URLSearchParams('repo=r1&task=t1');
+    expect(withQuery('/tasks', current, { task: null, new: '1' })).toBe('/tasks?repo=r1&new=1');
+    expect(withQuery('/tasks', current, { repo: null, task: null })).toBe('/tasks');
   });
 });

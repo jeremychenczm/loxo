@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMN_DROP_STATUS, columnOf, glyphOf } from './board';
+import { BOARD_COLUMNS, columnOf, dropStatus, glyphOf, groupByColumn, noteOf } from './board';
 import type { TaskStatus } from './tasks';
 import type { WorkshopPhase } from './workshop';
 
@@ -48,11 +48,85 @@ describe('columnOf', () => {
   });
 });
 
-describe('COLUMN_DROP_STATUS', () => {
-  it('maps every column to a status that lands back in it', () => {
-    for (const [column, status] of Object.entries(COLUMN_DROP_STATUS)) {
-      expect(columnOf(legacy(status))).toBe(column);
+describe('dropStatus', () => {
+  it.each([
+    ['todo', 'building', 'in_progress'],
+    ['in_progress', 'review', 'in_review'],
+    ['in_review', 'building', 'in_progress'],
+    ['in_review', 'done', 'done'],
+  ] as const)('moves a %s task dropped in %s to %s', (from, column, to) => {
+    expect(dropStatus(from, column)).toBe(to);
+  });
+
+  it.each([
+    ['backlog', 'building'],
+    ['in_progress', 'planning'],
+    ['blocked', 'review'],
+    ['done', 'review'],
+  ] as const)('refuses a %s task dropped in %s', (from, column) => {
+    expect(dropStatus(from, column)).toBeNull();
+  });
+
+  it('treats a drop into the same column as no move', () => {
+    expect(dropStatus('backlog', 'planning')).toBeNull();
+    expect(dropStatus('blocked', 'building')).toBeNull();
+  });
+
+  it('always lands the task in the column it was dropped in', () => {
+    const statuses = ['backlog', 'todo', 'in_progress', 'blocked', 'in_review', 'done', 'cancelled'] as const;
+    for (const from of statuses) {
+      for (const column of BOARD_COLUMNS) {
+        const to = dropStatus(from, column);
+        if (to) expect(columnOf(legacy(to))).toBe(column);
+      }
     }
+  });
+});
+
+describe('groupByColumn', () => {
+  const task = (id: string, updatedAt: string, phase: WorkshopPhase | null = 'build') => ({
+    id,
+    updatedAt,
+    ...workshop(phase),
+  });
+
+  it('puts tasks waiting on the user first, then the most recently active', () => {
+    const tasks = [
+      task('old', '2026-12-01T00:00:00Z'),
+      task('new', '2026-12-03T00:00:00Z'),
+      task('waiting', '2026-11-01T00:00:00Z'),
+    ];
+    const columns = groupByColumn(tasks, new Set(['waiting']));
+    expect(columns.building.map((t) => t.id)).toEqual(['waiting', 'new', 'old']);
+  });
+
+  it('fills every column and leaves cancelled tasks out', () => {
+    const columns = groupByColumn(
+      [
+        task('a', '2026-12-01T00:00:00Z', 'plan'),
+        task('b', '2026-12-01T00:00:00Z', 'merge'),
+        { id: 'c', updatedAt: '2026-12-01T00:00:00Z', ...legacy('cancelled') },
+      ],
+      new Set()
+    );
+    expect(Object.keys(columns)).toEqual([...BOARD_COLUMNS]);
+    expect(columns.planning.map((t) => t.id)).toEqual(['a']);
+    expect(columns.review.map((t) => t.id)).toEqual(['b']);
+    expect(columns.done).toEqual([]);
+  });
+});
+
+describe('noteOf', () => {
+  it('says what the user is asked for before anything else', () => {
+    expect(noteOf(workshop('approval'), 'approval')).toEqual({ text: 'Ready for your approval', tone: 'hot' });
+    expect(noteOf(legacy('todo'), 'input').tone).toBe('hot');
+  });
+
+  it('describes workshop phases and hand-run statuses', () => {
+    expect(noteOf(workshop('explore'))).toEqual({ text: 'Reading the repo', tone: 'active' });
+    expect(noteOf(workshop(null, 'backlog'))).toEqual({ text: 'Not started', tone: 'idle' });
+    expect(noteOf(workshop('done', 'done')).text).toBe('Merged');
+    expect(noteOf(legacy('blocked'))).toEqual({ text: 'Blocked', tone: 'stopped' });
   });
 });
 

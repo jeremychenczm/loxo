@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { fetchAgents, type Agent } from '@/lib/agents';
-import { fetchAllOpenRequests } from '@/lib/human-requests';
+import { fetchAllOpenRequests, type HumanRequest, type HumanRequestKind } from '@/lib/human-requests';
 import { fetchRepositories, type Repository } from '@/lib/repositories';
 import { fetchTasks, type Task } from '@/lib/tasks';
 
@@ -12,12 +12,33 @@ export interface ShellData {
   repositories: Repository[];
   /** Every task that is not cancelled. */
   tasks: Task[];
-  /** Tasks with at least one open request for the user. */
-  needsYou: ReadonlySet<string>;
-  refresh: () => void;
+  /** False until the first task list arrives. */
+  tasksLoaded: boolean;
+  tasksError: string | null;
+  /** Tasks with an open request for the user, each with the kind of its oldest one. */
+  needsYou: ReadonlyMap<string, HumanRequestKind>;
+  /** Settles once every source has answered or failed. */
+  refresh: () => Promise<void>;
 }
 
-const EMPTY: ShellData = { agents: [], repositories: [], tasks: [], needsYou: new Set(), refresh: () => undefined };
+const EMPTY: ShellData = {
+  agents: [],
+  repositories: [],
+  tasks: [],
+  tasksLoaded: false,
+  tasksError: null,
+  needsYou: new Map(),
+  refresh: async () => undefined,
+};
+
+function oldestKindPerTask(requests: HumanRequest[]): Map<string, HumanRequestKind> {
+  const byTask = new Map<string, HumanRequest>();
+  for (const request of requests) {
+    const current = byTask.get(request.taskId);
+    if (!current || request.createdAt < current.createdAt) byTask.set(request.taskId, request);
+  }
+  return new Map([...byTask].map(([taskId, request]) => [taskId, request.kind]));
+}
 const ShellDataContext = createContext<ShellData>(EMPTY);
 
 /** Background counts change without user action (agents finish, requests open). */
@@ -28,31 +49,38 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [needsYou, setNeedsYou] = useState<ReadonlySet<string>>(new Set());
+  const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [needsYou, setNeedsYou] = useState<ReadonlyMap<string, HumanRequestKind>>(new Map());
 
   // Each source settles on its own so one failing endpoint does not blank the rest.
-  const refresh = useCallback(() => {
-    fetchAgents().then(setAgents, () => undefined);
-    fetchRepositories().then(setRepositories, () => undefined);
-    fetchTasks().then(
-      ({ tasks: all }) => setTasks(all.filter((t) => t.status !== 'cancelled')),
-      () => undefined
-    );
-    fetchAllOpenRequests().then(
-      (requests) => setNeedsYou(new Set(requests.map((r) => r.taskId))),
-      () => undefined
-    );
+  const refresh = useCallback(async () => {
+    await Promise.allSettled([
+      fetchAgents().then(setAgents),
+      fetchRepositories().then(setRepositories),
+      fetchTasks().then(
+        ({ tasks: all }) => {
+          setTasks(all.filter((t) => t.status !== 'cancelled'));
+          setTasksError(null);
+        },
+        (err: unknown) => setTasksError(err instanceof Error ? err.message : 'Could not load tasks')
+      ),
+      fetchAllOpenRequests().then((requests) => setNeedsYou(oldestKindPerTask(requests))),
+    ]);
+    setTasksLoaded(true);
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh, pathname]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'visible') void refresh();
     }, POLL_MS);
-    const onVisible = () => document.visibilityState === 'visible' && refresh();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.clearInterval(timer);
@@ -61,8 +89,8 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo(
-    () => ({ agents, repositories, tasks, needsYou, refresh }),
-    [agents, repositories, tasks, needsYou, refresh]
+    () => ({ agents, repositories, tasks, tasksLoaded, tasksError, needsYou, refresh }),
+    [agents, repositories, tasks, tasksLoaded, tasksError, needsYou, refresh]
   );
   return <ShellDataContext.Provider value={value}>{children}</ShellDataContext.Provider>;
 }

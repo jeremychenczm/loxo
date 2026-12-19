@@ -65,13 +65,6 @@ export function reviewDecisionOf(turn: Turn): ApprovalDecision | null {
   return decision === 'approved' || decision === 'changes_requested' ? decision : null;
 }
 
-export type Board = Record<TaskStatus, Task[]>;
-
-export function fetchBoard(repositoryId?: string) {
-  const query = repositoryId ? `?repositoryId=${repositoryId}` : '';
-  return apiFetch<{ board: Board }>(`/api/tasks/board${query}`);
-}
-
 export function fetchTasks(filter: { repositoryId?: string; status?: TaskStatus } = {}) {
   const params = new URLSearchParams();
   if (filter.repositoryId) params.set('repositoryId', filter.repositoryId);

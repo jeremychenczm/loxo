@@ -1,388 +1,228 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import {
-  DragDropContext,
-  Draggable,
-  Droppable,
-  type DropResult,
-} from '@hello-pangea/dnd';
+import { Columns3, LayoutList, Plus, RotateCw, X } from 'lucide-react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { useShellData } from '@/components/shell/ShellData';
-import { TaskCard } from '@/components/tasks/TaskCard';
-import { TaskDetail } from '@/components/tasks/TaskDetail';
+import { BoardCard } from '@/components/tasks/BoardCard';
 import { NewTaskModal } from '@/components/tasks/NewTaskModal';
+import { TaskBoard } from '@/components/tasks/TaskBoard';
+import { TaskDetail } from '@/components/tasks/TaskDetail';
+import { TaskList } from '@/components/tasks/TaskList';
+import { Button, IconButton, LinkButton } from '@/components/ui/Button';
+import { Segmented } from '@/components/ui/Controls';
 import { ApiError } from '@/lib/api';
-import { fetchAgents, type Agent } from '@/lib/agents';
-import {
-  CLIENT_TRANSITIONS,
-  STATUS_META,
-  fetchBoard,
-  moveTask,
-  type Board,
-  type Task,
-  type TaskStatus,
-} from '@/lib/tasks';
-import { boardFilterOf, boardHref, matchesBoardFilter } from '@/lib/nav';
-import { fetchRepositories, type Repository } from '@/lib/repositories';
+import { groupByColumn, noteOf } from '@/lib/board';
+import { boardFilterOf, matchesBoardFilter, withQuery } from '@/lib/nav';
+import { moveTask, type Task, type TaskStatus } from '@/lib/tasks';
 
-/** Columns rendered on the board; blocked cards ride inside In Progress. */
-const BOARD_COLUMNS: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+type View = 'board' | 'list';
+const VIEW_KEY = 'loxo.taskView';
 
-const EMPTY_BOARD: Board = {
-  backlog: [],
-  todo: [],
-  in_progress: [],
-  in_review: [],
-  blocked: [],
-  done: [],
-  cancelled: [],
-};
+const VIEW_OPTIONS = [
+  { value: 'board', label: 'Board', icon: <Columns3 size={14} /> },
+  { value: 'list', label: 'List', icon: <LayoutList size={14} /> },
+] as const;
 
-/** Cards a column displays: In Progress interleaves its blocked tasks. */
-function columnCards(board: Board, status: TaskStatus): Task[] {
-  if (status !== 'in_progress') return board[status];
-  return [...board.in_progress, ...board.blocked].sort((a, b) => a.boardOrder - b.boardOrder);
+function EmptyState({ needsYou, newTaskHref }: { needsYou: boolean; newTaskHref: string }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 text-center">
+      <p className="text-[16px] font-semibold">{needsYou ? 'Nothing needs you right now' : 'No tasks here yet'}</p>
+      <p className="mt-1.5 max-w-sm text-small text-fg-2">
+        {needsYou
+          ? 'When an agent asks a question or a change is ready to approve, it shows up here.'
+          : 'Describe a change, pick a crew, and the agents plan and build it.'}
+      </p>
+      {!needsYou && (
+        <LinkButton href={newTaskHref} scroll={false} variant="primary" icon={<Plus size={15} />} className="mt-5">
+          New task
+        </LinkButton>
+      )}
+    </div>
+  );
 }
 
-/** Midpoint ordering: land between the new neighbours without renumbering. */
-function orderAt(cards: Task[], index: number, draggedId: string): number {
-  const rest = cards.filter((c) => c.id !== draggedId);
-  const prev = rest[index - 1]?.boardOrder;
-  const next = rest[index]?.boardOrder;
-  if (prev === undefined && next === undefined) return 1;
-  if (prev === undefined) return next! / 2;
-  if (next === undefined) return prev + 1;
-  return (prev + next) / 2;
-}
-
-function BoardPage() {
+function TasksBoardPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const filter = boardFilterOf(searchParams);
-  const { repo: repoFilter, needsYou: needsYouOnly } = filter;
+  const { repo: repoFilter, needsYou: needsYouOnly } = boardFilterOf(searchParams);
+  const openTaskId = searchParams.get('task');
   const creating = searchParams.get('new') === '1';
-  const shell = useShellData();
-  const [fullBoard, setBoard] = useState<Board>(EMPTY_BOARD);
-  const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [dragSource, setDragSource] = useState<TaskStatus | null>(null);
-  const [openTask, setOpenTask] = useState<Task | null>(null);
+  const { tasks, tasksLoaded, tasksError, needsYou, agents, repositories, refresh } = useShellData();
+
+  // Rendered only after the auth store rehydrates on the client, so storage is readable.
+  const [view, setView] = useState<View>(() => (window.localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'board'));
+  const [moving, setMoving] = useState<ReadonlyMap<string, TaskStatus>>(new Map());
   const [printEntrance, setPrintEntrance] = useState(false);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
 
-  // Filtering is client-side so the board and the sidebar counts always agree.
-  const board = useMemo(() => {
-    const current = { repo: repoFilter, needsYou: needsYouOnly };
-    const keep = (t: Task) => matchesBoardFilter(t, current, shell.needsYou);
-    return Object.fromEntries(
-      Object.entries(fullBoard).map(([status, cards]) => [status, cards.filter(keep)])
-    ) as Board;
-  }, [fullBoard, repoFilter, needsYouOnly, shell.needsYou]);
+  const agentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  const repositoryNames = useMemo(() => new Map(repositories.map((r) => [r.id, r.name])), [repositories]);
 
-  const { refresh: refreshShell } = shell;
-  const refresh = useCallback(async () => {
-    const { board: next } = await fetchBoard();
-    setBoard(next);
-    refreshShell();
-  }, [refreshShell]);
+  // A dragged card shows in its new column until the server confirms or refuses.
+  const visible = useMemo(() => {
+    const filter = { repo: repoFilter, needsYou: needsYouOnly };
+    return tasks
+      .map((t) => (moving.has(t.id) ? { ...t, status: moving.get(t.id)! } : t))
+      .filter((t) => matchesBoardFilter(t, filter, needsYou));
+  }, [tasks, moving, repoFilter, needsYouOnly, needsYou]);
+  const columns = useMemo(() => groupByColumn(visible, needsYou), [visible, needsYou]);
 
-  // The new-task form is a URL state (?new=1) so the rail and sidebar can open it.
-  const setNewTaskOpen = useCallback(
-    (open: boolean) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (open) params.set('new', '1');
-      else params.delete('new');
-      const query = params.toString();
-      const href = query ? `${pathname}?${query}` : pathname;
-      if (open) router.push(href);
-      else router.replace(href);
-    },
-    [router, pathname, searchParams]
+  const hrefWith = useCallback(
+    (changes: Record<string, string | null>) => withQuery(pathname, searchParams, changes),
+    [pathname, searchParams]
   );
+  const taskHref = (task: Task) => hrefWith({ task: task.id, new: null });
+  const newTaskHref = hrefWith({ new: '1', task: null });
+  const repositoryNameOf = (task: Task) =>
+    repoFilter || !task.repositoryId ? undefined : repositoryNames.get(task.repositoryId);
+  const noteFor = (task: Task) => noteOf(task, needsYou.get(task.id));
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([
-      fetchBoard(),
-      fetchRepositories(),
-      fetchAgents().catch(() => [] as Agent[]),
-    ])
-      .then(([boardRes, repositoriesRes, agentList]) => {
-        if (cancelled) return;
-        setBoard(boardRes.board);
-        setRepositories(repositoriesRes);
-        setAgents(agentList);
-      })
-      .catch((err) => !cancelled && setError(err instanceof Error ? err.message : 'Load failed'))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const chooseView = (next: View) => {
+    setView(next);
+    window.localStorage.setItem(VIEW_KEY, next);
+  };
 
-  // Deep link (?task=<id>): open the ticket once the board is in, then strip
-  // only that param so refreshes and closes don't reopen it.
-  useEffect(() => {
-    if (loading) return;
-    const params = new URLSearchParams(window.location.search);
-    const requested = params.get('task');
-    if (!requested) return;
-    const task = Object.values(fullBoard)
-      .flat()
-      .find((candidate) => candidate.id === requested);
-    if (task) {
-      setPrintEntrance(false);
-      setOpenTask(task);
-    }
-    params.delete('task');
-    const query = params.toString();
-    window.history.replaceState(null, '', query ? `${window.location.pathname}?${query}` : window.location.pathname);
-  }, [loading, fullBoard]);
-
-  const legalTargets = useMemo(() => {
-    if (!dragSource) return null;
-    return new Set<TaskStatus>([dragSource, ...CLIENT_TRANSITIONS[dragSource]]);
-  }, [dragSource]);
-
-  const applyMove = useCallback(
-    async (task: Task, status: TaskStatus, boardOrder?: number) => {
+  const move = useCallback(
+    async (task: Task, status: TaskStatus) => {
       setError('');
+      setMoving((prev) => new Map(prev).set(task.id, status));
       try {
-        await moveTask(task.id, { status, ...(boardOrder !== undefined ? { boardOrder } : {}) });
+        await moveTask(task.id, { status });
       } catch (err) {
+        // The board offers only legal drops, so a refused one means the task changed elsewhere.
         setError(
           err instanceof ApiError && err.code === 'invalid_transition'
-            ? `#${task.number}: ${STATUS_META[task.status].label} -> ${STATUS_META[status].label} is not allowed`
+            ? `#${task.number} changed since the board loaded, so it can't move to ${noteOf({ ...task, playbook: 'legacy', status }).text}. The board is up to date now.`
             : err instanceof Error
               ? err.message
-              : 'Move failed'
+              : 'Move failed.'
         );
       }
       await refresh();
+      setMoving((prev) => {
+        const next = new Map(prev);
+        next.delete(task.id);
+        return next;
+      });
     },
     [refresh]
   );
 
-  const onDragEnd = useCallback(
-    (result: DropResult) => {
-      setDragSource(null);
-      const { source, destination, draggableId } = result;
-      if (!destination) return;
-      const from = source.droppableId as TaskStatus;
-      const to = destination.droppableId as TaskStatus;
-      const cards = columnCards(board, from);
-      const dragged = cards.find((c) => c.id === draggableId);
-      if (!dragged) return;
-      if (from === to && source.index === destination.index) return;
-
-      const targetOrder = orderAt(columnCards(board, to), destination.index, draggableId);
-      // Same-column drop for a blocked card means "unblock" (blocked cards
-      // live inside In Progress); everything else is a plain move.
-      const targetStatus = to === 'in_progress' && dragged.status === 'blocked' ? 'in_progress' : to;
-      if (dragged.status === targetStatus && from === to) {
-        void applyMove(dragged, dragged.status, targetOrder);
-        return;
-      }
-      void applyMove(dragged, targetStatus, targetOrder);
-    },
-    [board, applyMove]
-  );
-
-  const toggleBlocked = useCallback(
-    (task: Task) => {
-      void applyMove(task, task.status === 'blocked' ? 'in_progress' : 'blocked');
-    },
-    [applyMove]
-  );
-
-  const renderCard = (task: Task, index: number) => (
-    <Draggable
-      key={task.id}
-      draggableId={task.id}
-      index={index}
-      // A workshop's status follows its phases; only tasks outside one move by hand.
-      isDragDisabled={task.playbook !== 'legacy' || task.status === 'done' || task.status === 'cancelled'}
-    >
-      {(dragProvided, dragSnapshot) => (
-        <div
-          ref={dragProvided.innerRef}
-          {...dragProvided.draggableProps}
-          {...dragProvided.dragHandleProps}
-        >
-          <TaskCard
-            task={task}
-            dragging={dragSnapshot.isDragging}
-            onOpen={(i) => {
-              setPrintEntrance(false);
-              setOpenTask(i);
-            }}
-            onToggleBlocked={
-              task.playbook === 'legacy' && (task.status === 'in_progress' || task.status === 'blocked')
-                ? toggleBlocked
-                : undefined
-            }
-          />
-        </div>
-      )}
-    </Draggable>
-  );
-
-  /** Station plate: black tag with the status signal, like a kitchen rail label. */
-  const columnHeader = (status: TaskStatus, count: number) => {
-    const meta = STATUS_META[status];
-    return (
-      <div className="mb-2 flex items-center gap-2">
-        <span className="flex items-center gap-1.5 bg-pixel-black px-2 py-0.5">
-          <span className={`h-2 w-2 ${meta.swatch}`} aria-hidden />
-          <span className="font-sans text-[11px] uppercase tracking-[0.15em] text-pixel-white">
-            {meta.label}
-          </span>
-        </span>
-        <span className="font-sans text-xs text-pixel-gray">x {count}</span>
-      </div>
-    );
-  };
-
-  const renderColumn = (status: TaskStatus, cards: Task[]) => {
-    const dimmed = legalTargets !== null && !legalTargets.has(status);
-    return (
-      <div
-        key={status}
-        className={`flex min-h-0 min-w-[240px] flex-1 flex-col transition-opacity duration-150 ${
-          dimmed ? 'opacity-35' : ''
-        }`}
+  const blockToggle = (task: Task) =>
+    task.playbook === 'legacy' && (task.status === 'in_progress' || task.status === 'blocked') ? (
+      <button
+        type="button"
+        onClick={() => void move(task, task.status === 'blocked' ? 'in_progress' : 'blocked')}
+        className="rounded-md px-1.5 text-meta text-fg-3 opacity-0 transition-opacity hover:bg-chip hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
       >
-        {columnHeader(status, cards.length)}
-        <Droppable droppableId={status} isDropDisabled={dimmed}>
-          {(provided, snapshot) => (
-            <div
-              ref={provided.innerRef}
-              {...provided.droppableProps}
-              className={`flex min-h-[120px] flex-1 flex-col gap-2 border p-2 ${
-                snapshot.isDraggingOver
-                  ? 'border-pixel-black bg-pixel-cream'
-                  : 'border-pixel-line bg-pixel-cream/40'
-              }`}
-            >
-              {cards.map(renderCard)}
-              {provided.placeholder}
-              {cards.length === 0 && (
-                <p className="m-auto font-sans text-[10px] uppercase tracking-[0.15em] text-pixel-gray">no tickets</p>
-              )}
-            </div>
-          )}
-        </Droppable>
-      </div>
-    );
-  };
+        {task.status === 'blocked' ? 'Unblock' : 'Block'}
+      </button>
+    ) : undefined;
 
-  /** Full-width bottom pool; cards flow in a wrapping grid, not one long column. */
-  const renderBacklogZone = () => {
-    const cards = board.backlog;
-    const dimmed = legalTargets !== null && !legalTargets.has('backlog');
-    return (
-      <div className={`transition-opacity duration-150 ${dimmed ? 'opacity-35' : ''}`}>
-        {columnHeader('backlog', cards.length)}
-        <Droppable droppableId="backlog" direction="horizontal" isDropDisabled={dimmed}>
-          {(provided, snapshot) => (
-            <div
-              ref={provided.innerRef}
-              {...provided.droppableProps}
-              className={`grid min-h-[96px] grid-cols-2 content-start gap-2 border p-2 md:grid-cols-3 xl:grid-cols-4 ${
-                snapshot.isDraggingOver
-                  ? 'border-pixel-black bg-pixel-cream'
-                  : 'border-pixel-line bg-pixel-cream/40'
-              }`}
-            >
-              {cards.map(renderCard)}
-              {provided.placeholder}
-              {cards.length === 0 && (
-                <p className="col-span-full m-auto font-sans text-xs text-pixel-gray">
-                  NO TICKETS WAITING
-                </p>
-              )}
-            </div>
-          )}
-        </Droppable>
-      </div>
-    );
-  };
+  const repositoryLabel =
+    repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoryNames.get(repoFilter) ?? 'Repository'}` : null;
+  const title = needsYouOnly ? 'Needs you' : (repositoryLabel ?? 'All tasks');
+  const openTask = openTaskId ? tasks.find((t) => t.id === openTaskId) : undefined;
+  const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
 
   return (
-    <div className="flex h-full min-h-0 flex-col px-4 py-4">
-      <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-pixel-line pb-4">
-        <h1 className="font-sans text-xl text-pixel-black">Tasks</h1>
-        <button
-          type="button"
-          onClick={() => setNewTaskOpen(true)}
-          className="bg-pixel-black px-2 py-1 font-sans text-xs uppercase tracking-wide text-pixel-white hover:bg-pixel-orange hover:text-pixel-black"
-        >
-          [ NEW TICKET ]
-        </button>
-        <select
-          value={filter.repo ?? ''}
-          onChange={(e) => router.push(boardHref({ ...filter, repo: e.target.value || null }))}
-          className="border border-pixel-line bg-pixel-white px-2 py-1 font-sans text-xs text-pixel-black focus:border-pixel-black focus:outline-none"
-        >
-          <option value="">All repositories</option>
-          <option value="none">No repository</option>
-          {repositories.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-        {error && (
-          <span className="border border-pixel-red bg-pixel-white px-2 py-1 font-sans text-xs text-pixel-red">
-            {error}
-          </span>
-        )}
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-2 px-4 md:pl-6 md:pr-5">
+        <h1 className="truncate text-[15px] font-semibold">{title}</h1>
+        {needsYouOnly && repositoryLabel && <span className="truncate text-ui text-fg-2">{repositoryLabel}</span>}
+        {tasksLoaded && <span className="text-ui text-fg-3">{visible.length}</span>}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Segmented label="View" options={VIEW_OPTIONS} value={view} onChange={chooseView} />
+          <LinkButton
+            href={newTaskHref}
+            scroll={false}
+            variant="primary"
+            icon={<Plus size={15} />}
+            className="hidden md:inline-flex"
+          >
+            New task
+          </LinkButton>
+        </div>
+      </header>
 
-      {loading ? (
-        <p className="font-sans text-sm text-pixel-gray">Loading board...</p>
-      ) : (
-        <DragDropContext
-          onDragStart={(start) => setDragSource(start.source.droppableId as TaskStatus)}
-          onDragEnd={onDragEnd}
+      {problem && (
+        <div
+          role="alert"
+          className="mx-4 mb-3 flex items-center gap-3 rounded-[10px] bg-danger-soft py-1.5 pl-3 pr-1.5 text-small text-danger md:mx-6"
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4">
-            <div className="flex min-h-[52vh] gap-4 overflow-x-auto">
-              {BOARD_COLUMNS.map((status) => renderColumn(status, columnCards(board, status)))}
-            </div>
-            {renderBacklogZone()}
-          </div>
-        </DragDropContext>
+          <span className="min-w-0 flex-1">{problem}</span>
+          {error ? (
+            <IconButton label="Dismiss" onClick={() => setError('')} className="text-danger hover:bg-white/60">
+              <X size={15} />
+            </IconButton>
+          ) : (
+            <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void refresh()}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!tasksLoaded ? (
+        <p className="px-6 text-small text-fg-3">Loading tasks...</p>
+      ) : visible.length === 0 ? (
+        <EmptyState needsYou={needsYouOnly} newTaskHref={newTaskHref} />
+      ) : view === 'board' ? (
+        <TaskBoard
+          columns={columns}
+          onMove={(task, status) => void move(task, status)}
+          newTaskHref={newTaskHref}
+          renderCard={(task, dragging) => (
+            <BoardCard
+              task={task}
+              href={taskHref(task)}
+              note={noteFor(task)}
+              repositoryName={repositoryNameOf(task)}
+              agents={agentsById}
+              dragging={dragging}
+              action={blockToggle(task)}
+            />
+          )}
+        />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <TaskList
+            columns={columns}
+            hrefOf={taskHref}
+            noteFor={noteFor}
+            repositoryNameOf={repositoryNameOf}
+            agents={agentsById}
+          />
+        </div>
       )}
 
       {creating && (
         <NewTaskModal
           agents={agents}
           repositories={repositories}
-          initialRepositoryId={filter.repo && filter.repo !== 'none' ? filter.repo : undefined}
-          onClose={() => setNewTaskOpen(false)}
+          initialRepositoryId={repoFilter && repoFilter !== 'none' ? repoFilter : undefined}
+          onClose={() => router.replace(hrefWith({ new: null }), { scroll: false })}
           onCreated={(task) => {
-            setNewTaskOpen(false);
             setPrintEntrance(true);
-            setOpenTask(task);
+            router.replace(hrefWith({ new: null, task: task.id }), { scroll: false });
             void refresh();
           }}
         />
       )}
 
-      {openTask && (
+      {openTaskId && (
         <TaskDetail
-          taskId={openTask.id}
+          key={openTaskId}
+          taskId={openTaskId}
           printEntrance={printEntrance}
-          repositoryName={repositories.find((r) => r.id === openTask.repositoryId)?.name}
+          repositoryName={openTask?.repositoryId ? repositoryNames.get(openTask.repositoryId) : undefined}
           agents={agents}
           onClose={() => {
-            setOpenTask(null);
+            setPrintEntrance(false);
+            router.replace(hrefWith({ task: null }), { scroll: false });
             void refresh();
           }}
           onChanged={() => void refresh()}
@@ -396,7 +236,7 @@ export default function TasksPage() {
   return (
     <RequireAuth>
       <Suspense fallback={null}>
-        <BoardPage />
+        <TasksBoardPage />
       </Suspense>
     </RequireAuth>
   );

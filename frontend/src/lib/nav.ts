@@ -31,9 +31,24 @@ export function boardHref(filter: Partial<BoardFilter> = {}): string {
 export function matchesBoardFilter(
   task: { id: string; repositoryId: string | null },
   filter: BoardFilter,
-  needsYou: ReadonlySet<string>
+  needsYou: { has(taskId: string): boolean }
 ): boolean {
   if (filter.needsYou && !needsYou.has(task.id)) return false;
   if (filter.repo === 'none') return task.repositoryId === null;
   return filter.repo === null || task.repositoryId === filter.repo;
+}
+
+/** The current URL with some query params set or removed (null removes). */
+export function withQuery(
+  pathname: string,
+  params: { toString(): string },
+  changes: Record<string, string | null>
+): string {
+  const next = new URLSearchParams(params.toString());
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) next.delete(name);
+    else next.set(name, value);
+  }
+  const query = next.toString();
+  return query ? `${pathname}?${query}` : pathname;
 }
