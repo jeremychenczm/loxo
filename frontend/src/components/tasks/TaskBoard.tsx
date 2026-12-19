@@ -67,7 +67,8 @@ function Column({
             ref={provided.innerRef}
             {...provided.droppableProps}
             className={cx(
-              'flex min-h-[72px] flex-1 flex-col gap-1.5 rounded-[10px] transition-colors',
+              // The bottom padding is open space under the last card that still takes a drop.
+              'flex min-h-[72px] flex-1 flex-col gap-1.5 rounded-[10px] pb-[22px] transition-colors',
               snapshot.isDraggingOver && 'bg-accent-wash'
             )}
           >
@@ -117,7 +118,7 @@ export function TaskBoard({
     <DragDropContext onDragStart={(start) => setDragged(byId.get(start.draggableId) ?? null)} onDragEnd={onDragEnd}>
       {/* The only scroll container around the lists: columns grow instead of scrolling on their own. */}
       <div className="min-h-0 flex-1 snap-x snap-mandatory scroll-px-4 overflow-auto px-4 pb-4 md:snap-none md:px-6 md:pb-6">
-        <div className="flex min-h-full gap-3 md:gap-3.5">
+        <div className="flex items-start gap-3 md:gap-3.5">
           {BOARD_COLUMNS.map((column) => (
             <Column
               key={column}
