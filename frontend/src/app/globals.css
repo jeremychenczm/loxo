@@ -57,21 +57,6 @@ body {
 .text-3xl { font-size: 26px !important; }
 .text-4xl { font-size: 32px !important; }
 
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background-color: #ffffff;
-  z-index: -1;
-}
-
-body[data-traditional-desktop-mode='true'],
-body[data-traditional-desktop-mode='true']::before,
-body[data-traditional-desktop-mode='true'] main[data-app-main='true'] {
-  background-color: #ffffff !important;
-  background-image: none !important;
-}
-
 /* Chamfered corners: the pixel signature. Wrap in .pixel-notch-frame (ink
    backing acts as a 1px border that follows the cut) when an outline is needed. */
 .pixel-notch {
@@ -118,8 +103,8 @@ body[data-traditional-desktop-mode='true'] main[data-app-main='true'] {
 }
 
 ::selection {
-  background-color: #111111;
-  color: #ffffff;
+  background-color: #ccfbf1;
+  color: #0d0d0d;
 }
 
 /* Slim capsule scrollbars; the 2px transparent border keeps a gutter so the
@@ -159,29 +144,10 @@ body[data-traditional-desktop-mode='true'] main[data-app-main='true'] {
   outline-offset: 2px;
 }
 
-header {
-  background-color: #ffffff !important;
-  border-bottom: 1px solid #e4e4e4 !important;
-}
-
-footer {
-  background-color: #ffffff !important;
-  border-top: 1px solid #e4e4e4 !important;
-}
-
 @media (max-width: 767px) {
   body {
     font-size: 13px;
     line-height: 1.45;
-    background-color: var(--pixel-panel);
-  }
-
-  body::before {
-    background-color: var(--pixel-panel);
-    background-image:
-      linear-gradient(rgba(17, 17, 17, 0.03) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(17, 17, 17, 0.03) 1px, transparent 1px);
-    background-size: 16px 16px;
   }
 
   .text-xs { font-size: 10px !important; }
@@ -192,74 +158,4 @@ footer {
   .text-2xl { font-size: 20px !important; }
   .text-3xl { font-size: 24px !important; }
   .text-4xl { font-size: 28px !important; }
-
-  button,
-  a,
-  input,
-  textarea,
-  select {
-    -webkit-tap-highlight-color: rgba(17, 17, 17, 0.12);
-  }
-
-  input,
-  textarea,
-  select {
-    min-height: 40px;
-    font-size: 13px;
-  }
-
-  button {
-    min-height: 40px;
-  }
-
-  [data-mobile-app-nav='true'] {
-    min-height: 58px;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    border-top: 1px solid #e4e4e4;
-    background: #ffffff;
-    box-shadow: 0 -1px 0 #e4e4e4;
-  }
-
-  [data-mobile-app-nav='true'] a {
-    position: relative;
-    display: flex;
-    min-height: 58px;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    padding: 6px 0 4px;
-    border-right: 1px solid rgba(17, 17, 17, 0.10);
-    font-size: 0.62rem;
-    line-height: 1;
-    text-align: center;
-  }
-
-  [data-mobile-app-nav='true'] a:last-child {
-    border-right: 0;
-  }
-
-  [data-mobile-nav-icon='true'] {
-    display: flex;
-    width: 26px;
-    height: 26px;
-    align-items: center;
-    justify-content: center;
-  }
-
-  [data-mobile-nav-label='true'] {
-    max-width: 100%;
-    white-space: nowrap;
-    letter-spacing: 0;
-  }
-
-  [data-app-main='true'] {
-    padding-bottom: 6rem;
-  }
 }

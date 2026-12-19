@@ -32,6 +32,11 @@ export function fetchOpenRequests(taskId: string) {
   return apiFetch<{ requests: HumanRequest[] }>(`/api/human-requests?taskId=${taskId}&status=open`);
 }
 
+/** Every open request across the user's tasks: the "Needs you" inbox. */
+export function fetchAllOpenRequests() {
+  return apiFetch<{ requests: HumanRequest[] }>('/api/human-requests?status=open').then((r) => r.requests);
+}
+
 export function answerRequest(requestId: string, choice: string, note?: string) {
   return apiFetch<{ request: HumanRequest }>(`/api/human-requests/${requestId}/answer`, {
     method: 'POST',

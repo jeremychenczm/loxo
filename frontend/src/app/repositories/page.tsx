@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { useShellData } from '@/components/shell/ShellData';
 import { ApiError } from '@/lib/api';
 import {
   createRepository,
@@ -100,8 +101,11 @@ function RepositoriesPageInner() {
   const [items, setItems] = useState<Repository[]>([]);
   const [inspections, setInspections] = useState<Record<string, RepositoryInspection>>({});
   const [error, setError] = useState<string | null>(null);
+  const { refresh: refreshShell } = useShellData();
+  const scrolledTo = useRef<string | null>(null);
 
   const reload = useCallback(() => {
+    refreshShell();
     fetchRepositories()
       .then((repositories) => {
         setItems(repositories);
@@ -114,11 +118,19 @@ function RepositoriesPageInner() {
         }
       })
       .catch(() => setError('Failed to load repositories'));
-  }, []);
+  }, [refreshShell]);
 
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Sidebar rows link to #repo-<id>; the cards only exist after the first load.
+  useEffect(() => {
+    const anchor = window.location.hash.slice(1);
+    if (!anchor || anchor === scrolledTo.current || items.length === 0) return;
+    scrolledTo.current = anchor;
+    document.getElementById(anchor)?.scrollIntoView({ block: 'center' });
+  }, [items]);
 
   const remove = async (repository: Repository) => {
     if (!confirm(`Remove "${repository.name}" from Loxo? Files on disk are not touched.`)) return;
@@ -143,7 +155,8 @@ function RepositoriesPageInner() {
         {items.map((repository) => (
           <div
             key={repository.id}
-            className="flex items-center justify-between gap-4 border border-pixel-line bg-pixel-white shadow-pixel px-4 py-3"
+            id={`repo-${repository.id}`}
+            className="flex scroll-mt-6 items-center justify-between gap-4 border border-pixel-line bg-pixel-white shadow-pixel px-4 py-3"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2">

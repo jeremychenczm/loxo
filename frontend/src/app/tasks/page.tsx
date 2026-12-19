@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   DragDropContext,
   Draggable,
@@ -8,6 +9,7 @@ import {
   type DropResult,
 } from '@hello-pangea/dnd';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { useShellData } from '@/components/shell/ShellData';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { TaskDetail } from '@/components/tasks/TaskDetail';
 import { NewTaskModal } from '@/components/tasks/NewTaskModal';
@@ -22,6 +24,7 @@ import {
   type Task,
   type TaskStatus,
 } from '@/lib/tasks';
+import { boardFilterOf, boardHref, matchesBoardFilter } from '@/lib/nav';
 import { fetchRepositories, type Repository } from '@/lib/repositories';
 
 /** Columns rendered on the board; blocked cards ride inside In Progress. */
@@ -55,27 +58,57 @@ function orderAt(cards: Task[], index: number, draggedId: string): number {
 }
 
 function BoardPage() {
-  const [board, setBoard] = useState<Board>(EMPTY_BOARD);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const filter = boardFilterOf(searchParams);
+  const { repo: repoFilter, needsYou: needsYouOnly } = filter;
+  const creating = searchParams.get('new') === '1';
+  const shell = useShellData();
+  const [fullBoard, setBoard] = useState<Board>(EMPTY_BOARD);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [repositoryFilter, setRepositoryFilter] = useState<string>('');
   const [dragSource, setDragSource] = useState<TaskStatus | null>(null);
   const [openTask, setOpenTask] = useState<Task | null>(null);
   const [printEntrance, setPrintEntrance] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  // Filtering is client-side so the board and the sidebar counts always agree.
+  const board = useMemo(() => {
+    const current = { repo: repoFilter, needsYou: needsYouOnly };
+    const keep = (t: Task) => matchesBoardFilter(t, current, shell.needsYou);
+    return Object.fromEntries(
+      Object.entries(fullBoard).map(([status, cards]) => [status, cards.filter(keep)])
+    ) as Board;
+  }, [fullBoard, repoFilter, needsYouOnly, shell.needsYou]);
+
+  const { refresh: refreshShell } = shell;
   const refresh = useCallback(async () => {
-    const { board: next } = await fetchBoard(repositoryFilter || undefined);
+    const { board: next } = await fetchBoard();
     setBoard(next);
-  }, [repositoryFilter]);
+    refreshShell();
+  }, [refreshShell]);
+
+  // The new-task form is a URL state (?new=1) so the rail and sidebar can open it.
+  const setNewTaskOpen = useCallback(
+    (open: boolean) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (open) params.set('new', '1');
+      else params.delete('new');
+      const query = params.toString();
+      const href = query ? `${pathname}?${query}` : pathname;
+      if (open) router.push(href);
+      else router.replace(href);
+    },
+    [router, pathname, searchParams]
+  );
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     Promise.all([
-      fetchBoard(repositoryFilter || undefined),
+      fetchBoard(),
       fetchRepositories(),
       fetchAgents().catch(() => [] as Agent[]),
     ])
@@ -90,23 +123,26 @@ function BoardPage() {
     return () => {
       cancelled = true;
     };
-  }, [repositoryFilter]);
+  }, []);
 
-  // Deep link (?task=<id>): open the ticket once the board is in, then
-  // strip the param so refreshes and closes don't reopen it.
+  // Deep link (?task=<id>): open the ticket once the board is in, then strip
+  // only that param so refreshes and closes don't reopen it.
   useEffect(() => {
     if (loading) return;
-    const requested = new URLSearchParams(window.location.search).get('task');
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('task');
     if (!requested) return;
-    const task = Object.values(board)
+    const task = Object.values(fullBoard)
       .flat()
       .find((candidate) => candidate.id === requested);
     if (task) {
       setPrintEntrance(false);
       setOpenTask(task);
     }
-    window.history.replaceState(null, '', window.location.pathname);
-  }, [loading, board]);
+    params.delete('task');
+    const query = params.toString();
+    window.history.replaceState(null, '', query ? `${window.location.pathname}?${query}` : window.location.pathname);
+  }, [loading, fullBoard]);
 
   const legalTargets = useMemo(() => {
     if (!dragSource) return null;
@@ -283,17 +319,18 @@ function BoardPage() {
         <h1 className="font-sans text-xl text-pixel-black">Tasks</h1>
         <button
           type="button"
-          onClick={() => setCreating(true)}
+          onClick={() => setNewTaskOpen(true)}
           className="bg-pixel-black px-2 py-1 font-sans text-xs uppercase tracking-wide text-pixel-white hover:bg-pixel-orange hover:text-pixel-black"
         >
           [ NEW TICKET ]
         </button>
         <select
-          value={repositoryFilter}
-          onChange={(e) => setRepositoryFilter(e.target.value)}
+          value={filter.repo ?? ''}
+          onChange={(e) => router.push(boardHref({ ...filter, repo: e.target.value || null }))}
           className="border border-pixel-line bg-pixel-white px-2 py-1 font-sans text-xs text-pixel-black focus:border-pixel-black focus:outline-none"
         >
           <option value="">All repositories</option>
+          <option value="none">No repository</option>
           {repositories.map((r) => (
             <option key={r.id} value={r.id}>
               {r.name}
@@ -327,10 +364,10 @@ function BoardPage() {
         <NewTaskModal
           agents={agents}
           repositories={repositories}
-          initialRepositoryId={repositoryFilter || undefined}
-          onClose={() => setCreating(false)}
+          initialRepositoryId={filter.repo && filter.repo !== 'none' ? filter.repo : undefined}
+          onClose={() => setNewTaskOpen(false)}
           onCreated={(task) => {
-            setCreating(false);
+            setNewTaskOpen(false);
             setPrintEntrance(true);
             setOpenTask(task);
             void refresh();
@@ -358,7 +395,9 @@ function BoardPage() {
 export default function TasksPage() {
   return (
     <RequireAuth>
-      <BoardPage />
+      <Suspense fallback={null}>
+        <BoardPage />
+      </Suspense>
     </RequireAuth>
   );
 }
