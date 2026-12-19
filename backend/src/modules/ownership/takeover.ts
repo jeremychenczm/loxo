@@ -62,7 +62,7 @@ export async function takeOverRun(runId: string, options: TakeoverOptions): Prom
 
     await tx
       .update(humanRequests)
-      .set({ status: 'cancelled', answeredAt: new Date() })
+      .set({ status: 'cancelled', answeredAt: sql`now()` })
       .where(and(eq(humanRequests.runId, run.id), eq(humanRequests.status, 'open')));
 
     // Every writer of this run's events locks the run row first, so seq cannot race here.

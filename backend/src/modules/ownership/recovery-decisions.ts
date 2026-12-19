@@ -64,7 +64,7 @@ export async function decideInterruptedRun(
       .set({
         status: 'answered',
         answer: { choice, ...(input.note ? { note: input.note } : {}) },
-        answeredAt: new Date(),
+        answeredAt: sql`now()`,
       })
       .where(
         and(

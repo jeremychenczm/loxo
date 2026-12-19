@@ -325,6 +325,13 @@ describe('sign-off, approval and merge', () => {
     expect(asked).toMatchObject({ requestId: first!.id, status: 'fixed', body: 'Mention the release in api.txt.', title: 'Changes requested before approval' });
     const second = await openRequest(taskId, 'approval');
     expect(second!.payload).toMatchObject({ version: 2 });
+    // The answer and the move it causes read the same clock, so a timeline never shows the move first.
+    const [answered] = await db.select().from(humanRequests).where(eq(humanRequests.id, first!.id));
+    const [fixMove] = await db
+      .select()
+      .from(phaseTransitions)
+      .where(and(eq(phaseTransitions.taskId, taskId), eq(phaseTransitions.toPhase, 'fix'), eq(phaseTransitions.cycle, 1)));
+    expect(answered!.answeredAt!.getTime()).toBeLessThanOrEqual(fixMove!.createdAt.getTime());
     // No member raised it, so no one verifies again; both sign the fixed candidate.
     expect(await phasesOf(taskId)).toEqual(expect.arrayContaining(['approval:0', 'fix:1', 'check:1', 'verify:1', 'sign_off:1', 'approval:1']));
     expect(
