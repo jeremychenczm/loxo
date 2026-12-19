@@ -27,6 +27,11 @@ export function boardHref(filter: Partial<BoardFilter> = {}): string {
   return text ? `/tasks?${text}` : '/tasks';
 }
 
+/** The new-task page, with the repository preselected when the board is filtered to one. */
+export function newTaskHref(repo: string | null = null): string {
+  return repo && repo !== 'none' ? `/tasks/new?repo=${encodeURIComponent(repo)}` : '/tasks/new';
+}
+
 /** Whether a task shows on the board under the given filter. */
 export function matchesBoardFilter(
   task: { id: string; repositoryId: string | null },

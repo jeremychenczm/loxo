@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardFilterOf, boardHref, matchesBoardFilter, sectionOf, withQuery } from './nav';
+import { boardFilterOf, boardHref, matchesBoardFilter, newTaskHref, sectionOf, withQuery } from './nav';
 
 describe('sectionOf', () => {
   it.each([
@@ -49,6 +49,14 @@ describe('matchesBoardFilter', () => {
     expect(matchesBoardFilter(unfiled, { repo: null, needsYou: true }, waiting)).toBe(true);
     expect(matchesBoardFilter(filed, { repo: null, needsYou: true }, waiting)).toBe(false);
     expect(matchesBoardFilter(unfiled, { repo: 'r1', needsYou: true }, waiting)).toBe(false);
+  });
+});
+
+describe('newTaskHref', () => {
+  it('carries a repository filter but not the "no repository" one', () => {
+    expect(newTaskHref()).toBe('/tasks/new');
+    expect(newTaskHref('r1')).toBe('/tasks/new?repo=r1');
+    expect(newTaskHref('none')).toBe('/tasks/new');
   });
 });
 
