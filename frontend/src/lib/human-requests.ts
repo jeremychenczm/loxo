@@ -24,12 +24,20 @@ export interface HumanRequest {
   /** Allowed answers; empty means free text. */
   choices: string[];
   status: HumanRequestStatus;
+  /** Set once answered: the choice and an optional note. */
+  answer: { choice?: string; note?: string } | null;
   expiresAt: string | null;
   createdAt: string;
+  answeredAt: string | null;
 }
 
 export function fetchOpenRequests(taskId: string) {
   return apiFetch<{ requests: HumanRequest[] }>(`/api/human-requests?taskId=${taskId}&status=open`);
+}
+
+/** Every request on a task, answered or not, newest first. */
+export function fetchTaskRequests(taskId: string) {
+  return apiFetch<{ requests: HumanRequest[] }>(`/api/human-requests?taskId=${taskId}`);
 }
 
 /** Every open request across the user's tasks: the "Needs you" inbox. */

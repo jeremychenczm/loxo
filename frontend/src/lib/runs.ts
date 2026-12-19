@@ -2,6 +2,8 @@ import { apiFetch } from './api';
 
 export type RunStatus = 'queued' | 'running' | 'interrupted' | 'succeeded' | 'failed' | 'cancelled';
 export type RunTrigger = 'assignment' | 'manual' | 'comment' | 'review';
+/** platform: an operation Loxo runs itself (worktrees, merges, checks), not an agent. */
+export type RunActor = 'agent' | 'platform';
 
 export interface Run {
   id: string;
@@ -9,6 +11,7 @@ export interface Run {
   agentName: string;
   taskId: string | null;
   trigger: RunTrigger;
+  actor: RunActor;
   status: RunStatus;
   reason: string;
   output: string;
