@@ -21,7 +21,7 @@ function TasksSection() {
   const unfiled = countIn(null);
   return (
     <>
-      <NavRow href="/tasks?new=1" icon={<Pencil size={17} />} label="New task" />
+      <NavRow href="/tasks/new" icon={<Pencil size={17} />} label="New task" active={pathname === '/tasks/new'} />
       <NavRow
         href={boardHref()}
         icon={<CircleCheck size={17} />}

@@ -52,7 +52,6 @@ function Column({
         {column === 'planning' && (
           <Link
             href={newTaskHref}
-            scroll={false}
             aria-label="New task"
             title="New task"
             className="ml-auto grid h-6 w-6 place-items-center rounded-md text-fg-3 hover:bg-sel hover:text-fg"

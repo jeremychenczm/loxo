@@ -1,19 +1,18 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Columns3, LayoutList, Plus, RotateCw, X } from 'lucide-react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { useShellData } from '@/components/shell/ShellData';
 import { BoardCard } from '@/components/tasks/BoardCard';
-import { NewTaskModal } from '@/components/tasks/NewTaskModal';
 import { TaskBoard } from '@/components/tasks/TaskBoard';
 import { TaskList } from '@/components/tasks/TaskList';
 import { Button, IconButton, LinkButton } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Controls';
 import { ApiError } from '@/lib/api';
 import { codeLocationOf, groupByColumn, noteOf } from '@/lib/board';
-import { boardFilterOf, matchesBoardFilter, withQuery } from '@/lib/nav';
+import { boardFilterOf, matchesBoardFilter, newTaskHref } from '@/lib/nav';
 import { moveTask, type Task, type TaskStatus } from '@/lib/tasks';
 
 type View = 'board' | 'list';
@@ -24,7 +23,7 @@ const VIEW_OPTIONS = [
   { value: 'list', label: 'List', icon: <LayoutList size={14} /> },
 ] as const;
 
-function EmptyState({ needsYou, newTaskHref }: { needsYou: boolean; newTaskHref: string }) {
+function EmptyState({ needsYou, createHref }: { needsYou: boolean; createHref: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 text-center">
       <p className="text-[16px] font-semibold">{needsYou ? 'Nothing needs you right now' : 'No tasks here yet'}</p>
@@ -34,7 +33,7 @@ function EmptyState({ needsYou, newTaskHref }: { needsYou: boolean; newTaskHref:
           : 'Describe a change, pick a crew, and the agents plan and build it.'}
       </p>
       {!needsYou && (
-        <LinkButton href={newTaskHref} scroll={false} variant="primary" icon={<Plus size={15} />} className="mt-5">
+        <LinkButton href={createHref} variant="primary" icon={<Plus size={15} />} className="mt-5">
           New task
         </LinkButton>
       )}
@@ -44,11 +43,10 @@ function EmptyState({ needsYou, newTaskHref }: { needsYou: boolean; newTaskHref:
 
 function TasksBoardPage() {
   const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const { repo: repoFilter, needsYou: needsYouOnly } = boardFilterOf(searchParams);
   const legacyTaskId = searchParams.get('task');
-  const creating = searchParams.get('new') === '1';
+  const legacyCreate = searchParams.get('new') === '1';
   const { tasks, tasksLoaded, tasksError, needsYou, agents, repositories, refresh } = useShellData();
 
   // Rendered only after the auth store rehydrates on the client, so storage is readable.
@@ -56,10 +54,11 @@ function TasksBoardPage() {
   const [moving, setMoving] = useState<ReadonlyMap<string, TaskStatus>>(new Map());
   const [error, setError] = useState('');
 
-  // Task links used to open a dialog on the board; send them to the task page.
+  // Task and new-task links used to open dialogs on the board; send them to their pages.
   useEffect(() => {
     if (legacyTaskId) router.replace(`/tasks/${legacyTaskId}`);
-  }, [legacyTaskId, router]);
+    else if (legacyCreate) router.replace(newTaskHref(repoFilter));
+  }, [legacyTaskId, legacyCreate, repoFilter, router]);
 
   const agentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const repositoriesById = useMemo(() => new Map(repositories.map((r) => [r.id, r])), [repositories]);
@@ -73,12 +72,8 @@ function TasksBoardPage() {
   }, [tasks, moving, repoFilter, needsYouOnly, needsYou]);
   const columns = useMemo(() => groupByColumn(visible, needsYou), [visible, needsYou]);
 
-  const hrefWith = useCallback(
-    (changes: Record<string, string | null>) => withQuery(pathname, searchParams, changes),
-    [pathname, searchParams]
-  );
   const taskHref = (task: Task) => `/tasks/${task.id}`;
-  const newTaskHref = hrefWith({ new: '1' });
+  const createHref = newTaskHref(repoFilter);
   const locationOf = (task: Task) => codeLocationOf(task, repositoriesById);
   const showRepository = !repoFilter;
   const noteFor = (task: Task) => noteOf(task, needsYou.get(task.id));
@@ -138,13 +133,7 @@ function TasksBoardPage() {
         {tasksLoaded && <span className="text-ui text-fg-3">{visible.length}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Segmented label="View" options={VIEW_OPTIONS} value={view} onChange={chooseView} />
-          <LinkButton
-            href={newTaskHref}
-            scroll={false}
-            variant="primary"
-            icon={<Plus size={15} />}
-            className="hidden md:inline-flex"
-          >
+          <LinkButton href={createHref} variant="primary" icon={<Plus size={15} />} className="hidden md:inline-flex">
             New task
           </LinkButton>
         </div>
@@ -171,12 +160,12 @@ function TasksBoardPage() {
       {!tasksLoaded ? (
         <p className="px-6 text-small text-fg-3">Loading tasks...</p>
       ) : visible.length === 0 ? (
-        <EmptyState needsYou={needsYouOnly} newTaskHref={newTaskHref} />
+        <EmptyState needsYou={needsYouOnly} createHref={createHref} />
       ) : view === 'board' ? (
         <TaskBoard
           columns={columns}
           onMove={(task, status) => void move(task, status)}
-          newTaskHref={newTaskHref}
+          newTaskHref={createHref}
           renderCard={(task, dragging) => (
             <BoardCard
               task={task}
@@ -201,19 +190,6 @@ function TasksBoardPage() {
             agents={agentsById}
           />
         </div>
-      )}
-
-      {creating && (
-        <NewTaskModal
-          agents={agents}
-          repositories={repositories}
-          initialRepositoryId={repoFilter && repoFilter !== 'none' ? repoFilter : undefined}
-          onClose={() => router.replace(hrefWith({ new: null }), { scroll: false })}
-          onCreated={(task) => {
-            void refresh();
-            router.push(`/tasks/${task.id}`);
-          }}
-        />
       )}
     </div>
   );

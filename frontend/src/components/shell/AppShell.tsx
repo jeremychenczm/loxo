@@ -68,7 +68,7 @@ function Rail({ section, sidebarOpen, onExpand }: { section: AppSection; sidebar
         </IconButton>
       )}
       <Link
-        href="/tasks?new=1"
+        href="/tasks/new"
         aria-label="New task"
         title="New task"
         className={cx(
@@ -166,7 +166,7 @@ function Frame({ children }: { children: ReactNode }) {
               <Logo height={22} />
             </Link>
             <Link
-              href="/tasks?new=1"
+              href="/tasks/new"
               aria-label="New task"
               className="ml-auto grid h-8 w-8 place-items-center rounded-[10px] text-fg-2 hover:bg-chip"
             >
