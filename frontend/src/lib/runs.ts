@@ -25,10 +25,11 @@ export interface Run {
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ['queued', 'running'];
 
-export function fetchRuns(filter: { taskId?: string; agentId?: string } = {}) {
+export function fetchRuns(filter: { taskId?: string; agentId?: string; status?: RunStatus } = {}) {
   const params = new URLSearchParams();
   if (filter.taskId) params.set('taskId', filter.taskId);
   if (filter.agentId) params.set('agentId', filter.agentId);
+  if (filter.status) params.set('status', filter.status);
   const query = params.toString();
   return apiFetch<{ runs: Run[] }>(`/api/runs${query ? `?${query}` : ''}`);
 }

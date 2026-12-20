@@ -1,4 +1,5 @@
 import { apiFetch } from './api';
+import type { Vendor } from './providers';
 import { API_BASE } from './runtime';
 import { useAuthStore } from '@/store/auth';
 
@@ -11,7 +12,17 @@ export const RUNTIME_LABELS: Record<Runtime, string> = {
   api: 'Hosted API',
 };
 
+/** Provider vendors each runtime can use, matching the server's rule. */
+export const VENDORS_FOR_RUNTIME: Record<Runtime, readonly Vendor[]> = {
+  'claude-code': ['anthropic'],
+  codex: ['openai'],
+  api: ['anthropic', 'openai'],
+};
+
 export type AgentExecution = 'server' | 'api';
+
+/** The most a run of this agent may do; see the server's permission policy. */
+export type AgentPermissionLevel = 'read_only' | 'edit' | 'full';
 
 export interface Agent {
   id: string;
@@ -24,6 +35,7 @@ export interface Agent {
   avatarFile: string | null;
   status: string;
   execution: AgentExecution;
+  permissionLevel: AgentPermissionLevel;
   createdAt: string;
   updatedAt: string;
 }
