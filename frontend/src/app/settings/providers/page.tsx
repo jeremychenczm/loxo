@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { ApiError } from '@/lib/api';
+import { usePageTitle } from '@/lib/page-title';
 import {
   createProvider,
   deleteProvider,
@@ -138,6 +139,7 @@ function HealthBadge({ platform }: { platform: PlatformHealth }) {
 }
 
 function ProvidersPageInner() {
+  usePageTitle('Providers');
   const [items, setItems] = useState<ProviderView[]>([]);
   const [health, setHealth] = useState<PlatformHealth[] | null>(null);
   const [error, setError] = useState<string | null>(null);

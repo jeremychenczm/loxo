@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { useShellData } from '@/components/shell/ShellData';
 import { ApiError } from '@/lib/api';
+import { usePageTitle } from '@/lib/page-title';
 import {
   createRepository,
   deleteRepository,
@@ -103,6 +104,7 @@ function RepositoriesPageInner() {
   const [error, setError] = useState<string | null>(null);
   const { refresh: refreshShell } = useShellData();
   const scrolledTo = useRef<string | null>(null);
+  usePageTitle('Repositories');
 
   const reload = useCallback(() => {
     refreshShell();

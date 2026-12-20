@@ -26,6 +26,7 @@ import {
   type TaskStatus,
   type Turn,
 } from '@/lib/tasks';
+import { usePageTitle } from '@/lib/page-title';
 import { buildTimeline } from '@/lib/timeline';
 import { fetchTaskWorkspace, reconcileTaskWorkspace, type TaskWorkspace } from '@/lib/workspaces';
 import { fetchWorkshop, startWorkshop, stopWorkshop, type WorkshopView } from '@/lib/workshop';
@@ -116,6 +117,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
   }, [load, taskId]);
 
   const task = data?.task ?? null;
+  usePageTitle(missing ? 'Task not found' : task?.title);
   const workshopLive =
     task !== null && task.playbook !== 'legacy' && task.phase !== null && task.phase !== 'done' && task.phase !== 'stopped';
   const runActive = data?.runs.some((r) => ACTIVE_RUN_STATUSES.includes(r.status)) ?? false;

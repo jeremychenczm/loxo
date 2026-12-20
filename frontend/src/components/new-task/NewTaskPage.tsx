@@ -22,6 +22,7 @@ import {
   withSavedCrew,
   type CrewChoice,
 } from '@/lib/new-task';
+import { usePageTitle } from '@/lib/page-title';
 import { createTask, type Task } from '@/lib/tasks';
 import { startWorkshop } from '@/lib/workshop';
 
@@ -196,6 +197,7 @@ export function NewTaskPage() {
   // Set once the task exists, so a retry starts it again instead of creating a second one.
   const [created, setCreated] = useState<Task | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  usePageTitle('New task');
 
   useEffect(() => {
     if (!tasksLoaded) return;

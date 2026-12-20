@@ -13,6 +13,7 @@ import { Segmented } from '@/components/ui/Controls';
 import { ApiError } from '@/lib/api';
 import { codeLocationOf, groupByColumn, noteOf } from '@/lib/board';
 import { boardFilterOf, matchesBoardFilter, newTaskHref } from '@/lib/nav';
+import { usePageTitle } from '@/lib/page-title';
 import { moveTask, type Task, type TaskStatus } from '@/lib/tasks';
 
 type View = 'board' | 'list';
@@ -123,6 +124,9 @@ function TasksBoardPage() {
   const repositoryLabel =
     repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoriesById.get(repoFilter)?.name ?? 'Repository'}` : null;
   const title = needsYouOnly ? 'Needs you' : (repositoryLabel ?? 'All tasks');
+  const repositoryName =
+    repoFilter === 'none' ? 'No repository' : repoFilter ? (repositoriesById.get(repoFilter)?.name ?? null) : null;
+  usePageTitle(needsYouOnly ? 'Needs you' : (repositoryName ?? (repoFilter ? null : 'All tasks')));
   const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
 
   return (

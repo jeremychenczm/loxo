@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Field';
 import { Logo } from '@/components/ui/Logo';
 import { ApiError, login, register } from '@/lib/api';
+import { usePageTitle } from '@/lib/page-title';
 import { useAuthStore } from '@/store/auth';
 
 const HOME = '/tasks';
@@ -21,6 +22,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const [submitting, setSubmitting] = useState(false);
 
   const isRegister = mode === 'register';
+  usePageTitle(isRegister ? 'Create account' : 'Sign in');
 
   useEffect(() => {
     if (token && user) router.replace(HOME);

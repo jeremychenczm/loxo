@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { createAgent, RUNTIME_LABELS, RUNTIMES, type Runtime } from '@/lib/agents';
 import { cx } from '@/lib/cx';
+import { usePageTitle } from '@/lib/page-title';
 
 const RUNTIME_NOTES: Record<Runtime, string> = {
   'claude-code': 'Runs Claude Code on the Loxo server. Changes code and runs commands in its own worktree.',
@@ -24,6 +25,7 @@ export function NewAgentPage() {
   const [runtime, setRuntime] = useState<Runtime>('claude-code');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  usePageTitle('New agent');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

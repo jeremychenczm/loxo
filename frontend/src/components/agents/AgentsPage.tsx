@@ -10,6 +10,7 @@ import { Tag } from '@/components/ui/Chip';
 import { activityOf, type AgentActivity } from '@/lib/agent-activity';
 import { RUNTIME_LABELS } from '@/lib/agents';
 import { cx } from '@/lib/cx';
+import { usePageTitle } from '@/lib/page-title';
 import { fetchRuns, type Run } from '@/lib/runs';
 import { useAuthStore } from '@/store/auth';
 import { AgentPane } from './AgentPane';
@@ -60,6 +61,7 @@ export function AgentsPage({ selectedId }: { selectedId?: string }) {
   const selected = selectedId ? agents.find((a) => a.id === selectedId) : agents[0];
   const titleOf = (taskId: string | null) => (taskId && tasks.find((t) => t.id === taskId)?.title) || 'a task';
   const count = `1 person, ${agents.length} ${agents.length === 1 ? 'agent' : 'agents'}`;
+  usePageTitle(!selectedId ? 'People and agents' : (selected?.name ?? (tasksLoaded ? 'Agent not found' : null)));
 
   return (
     <div className="flex h-full min-h-0 flex-col">

@@ -22,6 +22,7 @@ import {
 import { placeOf } from '@/lib/agent-activity';
 import { readinessOf } from '@/lib/agent-checks';
 import { ApiError } from '@/lib/api';
+import { usePageTitle } from '@/lib/page-title';
 import { fetchProviders, type ProviderView } from '@/lib/providers';
 import { CheckList } from './CheckList';
 
@@ -73,6 +74,7 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
     [agent, providers]
   );
   const provider = providers.find((p) => p.id === agent?.providerId) ?? null;
+  usePageTitle(missing ? 'Agent not found' : agent && `${agent.name} settings`);
 
   if (missing) {
     return (

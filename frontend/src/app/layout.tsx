@@ -17,7 +17,8 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Loxo | Agent Team Platform',
+  // Pages name the tab themselves through usePageTitle; this stays constant so navigation never resets it.
+  title: 'Loxo',
   description: 'Multi-agent collaboration platform',
 };
 
