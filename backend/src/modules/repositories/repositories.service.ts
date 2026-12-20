@@ -2,7 +2,7 @@ import path from 'node:path';
 import { and, asc, eq } from 'drizzle-orm';
 import { config } from '../../config';
 import { db } from '../../db/client';
-import { repositories, type Repository, type RepositoryCheck } from '../../db/schema';
+import { repositories, repositoryMembers, type Repository, type RepositoryCheck } from '../../db/schema';
 import { badRequest, conflict, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
@@ -106,19 +106,22 @@ export async function createRepository(
     throw conflict('repository_exists', 'This repository is already registered');
   }
 
-  const [created] = await db
-    .insert(repositories)
-    .values({
-      userId,
-      name: input.name?.trim() || path.basename(info.root),
-      rootPath: info.root,
-      defaultBranch,
-      setupCommand: normalizeSetupCommand(input.setupCommand) ?? null,
-      checks: input.checks ?? [],
-      fingerprint: info.fingerprint,
-    })
-    .returning();
-  return created!;
+  return db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(repositories)
+      .values({
+        userId,
+        name: input.name?.trim() || path.basename(info.root),
+        rootPath: info.root,
+        defaultBranch,
+        setupCommand: normalizeSetupCommand(input.setupCommand) ?? null,
+        checks: input.checks ?? [],
+        fingerprint: info.fingerprint,
+      })
+      .returning();
+    await tx.insert(repositoryMembers).values({ repositoryId: created!.id, userId, role: 'owner', addedBy: userId });
+    return created!;
+  });
 }
 
 /** The root path is immutable; register the other path as a new repository instead. */

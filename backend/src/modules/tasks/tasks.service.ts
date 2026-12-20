@@ -184,6 +184,7 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
       .insert(tasks)
       .values({
         userId,
+        createdBy: userId,
         repositoryId: input.repositoryId ?? null,
         number: counter!.value,
         title: input.title,

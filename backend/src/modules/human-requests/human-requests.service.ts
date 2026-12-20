@@ -96,6 +96,7 @@ export async function answerHumanRequest(
         status: 'answered',
         answer: { choice: input.choice, ...(input.note ? { note: input.note } : {}) },
         answeredAt: sql`now()`,
+        answeredBy: userId,
       })
       .where(
         and(

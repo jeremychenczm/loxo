@@ -21,6 +21,8 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   /** Monotonic per-user task number source; incremented inside the create-task transaction. */
   taskCounter: integer('task_counter').notNull().default(0),
+  /** Last authenticated activity; drives presence for other members. */
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -169,13 +171,52 @@ export const repositories = pgTable(
     activeMergeOwnerInstance: text('active_merge_owner_instance'),
     /** Lease on the database clock; null on a lock taken before leases counts as expired. */
     activeMergeLeaseExpiresAt: timestamp('active_merge_lease_expires_at', { withTimezone: true }),
+    /** Lowest role that may approve and merge; the owner always may. */
+    mergeMinRole: text('merge_min_role').$type<MergeMinRole>().notNull().default('maintain'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('repositories_user_root').on(t.userId, t.rootPath)]
+  (t) => [
+    uniqueIndex('repositories_user_root').on(t.userId, t.rootPath),
+    check('repositories_merge_min_role', sql`${t.mergeMinRole} IN ('write', 'maintain', 'admin')`),
+  ]
 );
 
 export type Repository = typeof repositories.$inferSelect;
+
+/** Ordered from least to most access; each role includes everything below it. */
+export const REPOSITORY_ROLES = ['read', 'write', 'maintain', 'admin', 'owner'] as const;
+export type RepositoryRole = (typeof REPOSITORY_ROLES)[number];
+export type MergeMinRole = Extract<RepositoryRole, 'write' | 'maintain' | 'admin'>;
+
+/**
+ * Who may use a repository and how. The owner row mirrors repositories.user_id,
+ * which stays the scope owner of the repository's tasks, runs and worktrees.
+ */
+export const repositoryMembers = pgTable(
+  'repository_members',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    repositoryId: uuid('repository_id')
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').$type<RepositoryRole>().notNull(),
+    addedBy: uuid('added_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('repository_members_repository_user').on(t.repositoryId, t.userId),
+    uniqueIndex('repository_members_one_owner').on(t.repositoryId).where(sql`${t.role} = 'owner'`),
+    index('repository_members_user').on(t.userId),
+    check('repository_members_role', sql`${t.role} IN ('read', 'write', 'maintain', 'admin', 'owner')`),
+  ]
+);
+
+export type RepositoryMember = typeof repositoryMembers.$inferSelect;
 
 export type TaskStatus =
   | 'backlog'
@@ -218,9 +259,12 @@ export const tasks = pgTable(
   'tasks',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** Scope owner: the repository owner for repository tasks, otherwise the creator. */
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    /** Who created the task; differs from userId when a member works in someone else's repository. */
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     /** Null for tasks that need no code, such as discussions. */
     repositoryId: uuid('repository_id').references((): AnyPgColumn => repositories.id, {
       onDelete: 'set null',
@@ -1196,6 +1240,7 @@ export const humanRequests = pgTable(
     dedupeKey: text('dedupe_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     answeredAt: timestamp('answered_at', { withTimezone: true }),
+    answeredBy: uuid('answered_by').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [
     index('human_requests_task_status').on(t.taskId, t.status),

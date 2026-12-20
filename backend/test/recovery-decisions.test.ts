@@ -114,6 +114,7 @@ describe('deciding on an interrupted run', () => {
     const res = await answer(decision.id, 'continue');
     expect(res.status).toBe(200);
     expect(res.body.request).toMatchObject({ status: 'answered', answer: { choice: 'continue' } });
+    expect(res.body.request.answeredBy).toBe(userId);
     await drainRunsForTests();
 
     expect(await runRow(ctx.run.id)).toMatchObject({ status: 'failed', error: 'Interrupted; continued in a new run' });
