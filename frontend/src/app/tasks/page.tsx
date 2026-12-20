@@ -24,20 +24,14 @@ const VIEW_OPTIONS = [
   { value: 'list', label: 'List', icon: <LayoutList size={14} /> },
 ] as const;
 
-function EmptyState({ needsYou, createHref }: { needsYou: boolean; createHref: string }) {
+function EmptyState({ createHref }: { createHref: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 text-center">
-      <p className="text-[16px] font-semibold">{needsYou ? 'Nothing needs you right now' : 'No tasks here yet'}</p>
-      <p className="mt-1.5 max-w-sm text-small text-fg-2">
-        {needsYou
-          ? 'When an agent asks a question or a change is ready to approve, it shows up here.'
-          : 'Describe a change, pick a crew, and the agents plan and build it.'}
-      </p>
-      {!needsYou && (
-        <LinkButton href={createHref} variant="primary" icon={<Plus size={15} />} className="mt-5">
-          New task
-        </LinkButton>
-      )}
+      <p className="text-[16px] font-semibold">No tasks here yet</p>
+      <p className="mt-1.5 max-w-sm text-small text-fg-2">Describe a change, pick a crew, and the agents plan and build it.</p>
+      <LinkButton href={createHref} variant="primary" icon={<Plus size={15} />} className="mt-5">
+        New task
+      </LinkButton>
     </div>
   );
 }
@@ -45,9 +39,10 @@ function EmptyState({ needsYou, createHref }: { needsYou: boolean; createHref: s
 function TasksBoardPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { repo: repoFilter, needsYou: needsYouOnly } = boardFilterOf(searchParams);
+  const { repo: repoFilter } = boardFilterOf(searchParams);
   const legacyTaskId = searchParams.get('task');
   const legacyCreate = searchParams.get('new') === '1';
+  const legacyNeedsYou = searchParams.get('needs') === '1';
   const { tasks, tasksLoaded, tasksError, needsYou, agents, repositories, refresh } = useShellData();
 
   // Rendered only after the auth store rehydrates on the client, so storage is readable.
@@ -55,22 +50,22 @@ function TasksBoardPage() {
   const [moving, setMoving] = useState<ReadonlyMap<string, TaskStatus>>(new Map());
   const [error, setError] = useState('');
 
-  // Task and new-task links used to open dialogs on the board; send them to their pages.
+  // Task, new-task and needs-you links used to open views of the board; send them to their pages.
   useEffect(() => {
     if (legacyTaskId) router.replace(`/tasks/${legacyTaskId}`);
     else if (legacyCreate) router.replace(newTaskHref(repoFilter));
-  }, [legacyTaskId, legacyCreate, repoFilter, router]);
+    else if (legacyNeedsYou) router.replace('/inbox');
+  }, [legacyTaskId, legacyCreate, legacyNeedsYou, repoFilter, router]);
 
   const agentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const repositoriesById = useMemo(() => new Map(repositories.map((r) => [r.id, r])), [repositories]);
 
   // A dragged card shows in its new column until the server confirms or refuses.
   const visible = useMemo(() => {
-    const filter = { repo: repoFilter, needsYou: needsYouOnly };
     return tasks
       .map((t) => (moving.has(t.id) ? { ...t, status: moving.get(t.id)! } : t))
-      .filter((t) => matchesBoardFilter(t, filter, needsYou));
-  }, [tasks, moving, repoFilter, needsYouOnly, needsYou]);
+      .filter((t) => matchesBoardFilter(t, { repo: repoFilter }));
+  }, [tasks, moving, repoFilter]);
   const columns = useMemo(() => groupByColumn(visible, needsYou), [visible, needsYou]);
 
   const taskHref = (task: Task) => `/tasks/${task.id}`;
@@ -123,17 +118,16 @@ function TasksBoardPage() {
 
   const repositoryLabel =
     repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoriesById.get(repoFilter)?.name ?? 'Repository'}` : null;
-  const title = needsYouOnly ? 'Needs you' : (repositoryLabel ?? 'All tasks');
+  const title = repositoryLabel ?? 'All tasks';
   const repositoryName =
     repoFilter === 'none' ? 'No repository' : repoFilter ? (repositoriesById.get(repoFilter)?.name ?? null) : null;
-  usePageTitle(needsYouOnly ? 'Needs you' : (repositoryName ?? (repoFilter ? null : 'All tasks')));
+  usePageTitle(repositoryName ?? (repoFilter ? null : 'All tasks'));
   const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 px-4 md:pl-6 md:pr-5">
         <h1 className="truncate text-[15px] font-semibold">{title}</h1>
-        {needsYouOnly && repositoryLabel && <span className="truncate text-ui text-fg-2">{repositoryLabel}</span>}
         {tasksLoaded && <span className="text-ui text-fg-3">{visible.length}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Segmented label="View" options={VIEW_OPTIONS} value={view} onChange={chooseView} />
@@ -164,7 +158,7 @@ function TasksBoardPage() {
       {!tasksLoaded ? (
         <p className="px-6 text-small text-fg-3">Loading tasks...</p>
       ) : visible.length === 0 ? (
-        <EmptyState needsYou={needsYouOnly} createHref={createHref} />
+        <EmptyState createHref={createHref} />
       ) : view === 'board' ? (
         <TaskBoard
           columns={columns}

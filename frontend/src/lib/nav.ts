@@ -12,17 +12,15 @@ export function sectionOf(pathname: string): AppSection {
 export interface BoardFilter {
   /** A repository id, or "none" for tasks without one. */
   repo: string | null;
-  needsYou: boolean;
 }
 
 export function boardFilterOf(params: { get(name: string): string | null }): BoardFilter {
-  return { repo: params.get('repo') || null, needsYou: params.get('needs') === '1' };
+  return { repo: params.get('repo') || null };
 }
 
 export function boardHref(filter: Partial<BoardFilter> = {}): string {
   const query = new URLSearchParams();
   if (filter.repo) query.set('repo', filter.repo);
-  if (filter.needsYou) query.set('needs', '1');
   const text = query.toString();
   return text ? `/tasks?${text}` : '/tasks';
 }
@@ -33,12 +31,7 @@ export function newTaskHref(repo: string | null = null): string {
 }
 
 /** Whether a task shows on the board under the given filter. */
-export function matchesBoardFilter(
-  task: { id: string; repositoryId: string | null },
-  filter: BoardFilter,
-  needsYou: { has(taskId: string): boolean }
-): boolean {
-  if (filter.needsYou && !needsYou.has(task.id)) return false;
+export function matchesBoardFilter(task: { repositoryId: string | null }, filter: BoardFilter): boolean {
   if (filter.repo === 'none') return task.repositoryId === null;
   return filter.repo === null || task.repositoryId === filter.repo;
 }

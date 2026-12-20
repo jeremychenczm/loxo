@@ -10,16 +10,17 @@ import { Dot, StatusIcon } from '@/components/ui/StatusIcon';
 import { glyphOf } from '@/lib/board';
 import { cx } from '@/lib/cx';
 import type { HumanRequest } from '@/lib/human-requests';
-import { choiceCopy, decisionText, noteFor, requestCopy } from '@/lib/request-copy';
+import { decisionText } from '@/lib/request-copy';
 import type { Run } from '@/lib/runs';
 import { reviewDecisionOf, type Approval, type Task, type Turn } from '@/lib/tasks';
 import { clockTime } from '@/lib/time';
 import { formatDuration, runActivity, type Timeline, type TimelineEntry } from '@/lib/timeline';
 import type { TaskWorkspace } from '@/lib/workspaces';
 import type { WorkshopPackage, WorkshopPhase, WorkshopView } from '@/lib/workshop';
+import { CardFrame, RequestCard, type NameOf } from './RequestCard';
 import { RichText } from './RichText';
 
-export type NameOf = (agentId: string | null) => string;
+export type { NameOf };
 
 export interface TimelineActions {
   busy: boolean;
@@ -166,112 +167,6 @@ function RunRow({ run, nameOf, now }: { run: Run; nameOf: NameOf; now: number })
         </div>
       )}
     </div>
-  );
-}
-
-function CardFrame({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="ml-10 rounded-[14px] border border-[#E5E5E5] bg-white px-4 py-3.5">
-      <div className="flex items-start gap-2.5">
-        <span className="flex h-5 shrink-0 items-center">{icon}</span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-ui font-semibold leading-5">{title}</h3>
-          {children}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function RequestCard({ request, nameOf, actions }: { request: HumanRequest; nameOf: NameOf; actions: TimelineActions }) {
-  const [noting, setNoting] = useState<string | null>(null);
-  const [note, setNote] = useState('');
-  const copy = requestCopy(request, nameOf);
-  const freeText = request.choices.length === 0;
-
-  const choose = (choice: string) => {
-    if (choice === 'discard' && !window.confirm('Put the worktree back the way the run found it, then run again?')) return;
-    if (noteFor(choice) === 'required') {
-      setNoting(choice);
-      return;
-    }
-    actions.onAnswer(request, choice);
-  };
-
-  const send = () => {
-    const text = note.trim();
-    if (!text) return;
-    actions.onAnswer(request, freeText ? text : noting!, freeText ? undefined : text);
-    setNote('');
-    setNoting(null);
-  };
-
-  return (
-    <CardFrame icon={<Dot />} title={copy.title}>
-      {copy.detail && <p className="mt-1 text-small leading-5 text-fg-2">{copy.detail}</p>}
-      {copy.quote && (
-        <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-line-strong pl-3 text-[14px] leading-[22px]">
-          {copy.quote}
-        </blockquote>
-      )}
-      {copy.command && (
-        <pre className="mt-2 overflow-x-auto rounded-[10px] bg-side px-3 py-2 font-mono text-[12.5px]">$ {copy.command}</pre>
-      )}
-      {copy.lines.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-0.5 text-small text-fg-2">
-          {copy.lines.map((line) => (
-            <li key={line} className="break-words">
-              {line}
-            </li>
-          ))}
-        </ul>
-      )}
-      {request.expiresAt && copy.timeout && (
-        <p className="mt-2 text-meta text-fg-3">
-          If nobody answers by {clockTime(request.expiresAt)}, it {copy.timeout}.
-        </p>
-      )}
-      {freeText || noting ? (
-        <div className="mt-3 flex flex-col gap-2">
-          <Textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            rows={2}
-            autoFocus
-            aria-label={freeText ? 'Your answer' : 'What should change'}
-            placeholder={freeText ? 'Your answer' : 'What should change?'}
-          />
-          <div className="flex gap-2">
-            <Button variant="primary" size="sm" disabled={actions.busy || !note.trim()} onClick={send}>
-              {freeText ? 'Answer' : choiceCopy(noting!, nameOf).label}
-            </Button>
-            {noting && (
-              <Button size="sm" variant="ghost" onClick={() => setNoting(null)}>
-                Cancel
-              </Button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {request.choices.map((choice) => {
-            const choiceText = choiceCopy(choice, nameOf);
-            return (
-              <Button
-                key={choice}
-                size="sm"
-                variant={choiceText.tone}
-                title={choiceText.hint}
-                disabled={actions.busy}
-                onClick={() => choose(choice)}
-              >
-                {choiceText.label}
-              </Button>
-            );
-          })}
-        </div>
-      )}
-    </CardFrame>
   );
 }
 
@@ -538,7 +433,7 @@ export function TimelineView({
         <RunRow key={`live:${run.id}`} run={run} nameOf={nameOf} now={now} />
       ))}
       {locked && (
-        <CardFrame icon={<Lock size={14} className="text-fg-2" />} title="The worktree is locked">
+        <CardFrame icon={<Lock size={14} className="text-fg-2" />} title="The worktree is locked" className="ml-10">
           <p className="mt-1 text-small leading-5 text-fg-2">
             {workspace?.lastError ?? 'A run stopped partway through. Check the worktree before anything else runs there.'}
           </p>
@@ -548,7 +443,14 @@ export function TimelineView({
         </CardFrame>
       )}
       {timeline.open.map((request) => (
-        <RequestCard key={request.id} request={request} nameOf={nameOf} actions={actions} />
+        <RequestCard
+          key={request.id}
+          request={request}
+          nameOf={nameOf}
+          busy={actions.busy}
+          onAnswer={actions.onAnswer}
+          className="ml-10"
+        />
       ))}
     </>
   );

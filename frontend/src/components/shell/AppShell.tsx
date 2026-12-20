@@ -56,7 +56,7 @@ function RailLink({
 
 function Rail({ section, sidebarOpen, onExpand }: { section: AppSection; sidebarOpen: boolean; onExpand: () => void }) {
   const user = useAuthStore((s) => s.user);
-  const { needsYou } = useShellData();
+  const { openRequests } = useShellData();
   return (
     <nav aria-label="App" className="flex w-16 shrink-0 flex-col items-center gap-1 py-3">
       <Link href="/tasks" aria-label="Home">
@@ -80,7 +80,7 @@ function Rail({ section, sidebarOpen, onExpand }: { section: AppSection; sidebar
       </Link>
       <div className="mt-2 flex flex-col gap-1">
         {SECTIONS.map(({ key, ...item }) => (
-          <RailLink key={key} {...item} active={section === key} badge={key === 'tasks' ? needsYou.size : 0} />
+          <RailLink key={key} {...item} active={section === key} badge={key === 'tasks' ? openRequests.length : 0} />
         ))}
       </div>
       <div className="mt-auto">
@@ -91,7 +91,7 @@ function Rail({ section, sidebarOpen, onExpand }: { section: AppSection; sidebar
 }
 
 function MobileTabs({ section }: { section: AppSection }) {
-  const { needsYou } = useShellData();
+  const { openRequests } = useShellData();
   const tabs = [...SECTIONS, { key: 'settings' as const, label: 'Settings', href: '/settings/providers', icon: Settings }];
   return (
     <nav
@@ -110,9 +110,9 @@ function MobileTabs({ section }: { section: AppSection }) {
         >
           <Icon size={20} strokeWidth={1.75} />
           {label}
-          {key === 'tasks' && needsYou.size > 0 && (
+          {key === 'tasks' && openRequests.length > 0 && (
             <span className="absolute left-1/2 top-2 ml-2 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
-              {needsYou.size}
+              {openRequests.length}
             </span>
           )}
         </Link>

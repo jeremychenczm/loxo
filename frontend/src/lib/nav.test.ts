@@ -6,6 +6,7 @@ describe('sectionOf', () => {
     ['/tasks', 'tasks'],
     ['/tasks/abc', 'tasks'],
     ['/', 'tasks'],
+    ['/inbox', 'tasks'],
     ['/agents', 'team'],
     ['/agents/new', 'team'],
     ['/agents/abc/settings', 'team'],
@@ -18,37 +19,29 @@ describe('sectionOf', () => {
 
 describe('board filter links', () => {
   it('round-trips through the query string', () => {
-    const href = boardHref({ repo: 'r1', needsYou: true });
-    expect(boardFilterOf(new URL(href, 'http://x').searchParams)).toEqual({ repo: 'r1', needsYou: true });
+    const href = boardHref({ repo: 'r1' });
+    expect(boardFilterOf(new URL(href, 'http://x').searchParams)).toEqual({ repo: 'r1' });
   });
 
   it('links to the plain board when nothing is filtered', () => {
     expect(boardHref()).toBe('/tasks');
-    expect(boardFilterOf(new URLSearchParams())).toEqual({ repo: null, needsYou: false });
+    expect(boardFilterOf(new URLSearchParams())).toEqual({ repo: null });
   });
 });
 
 describe('matchesBoardFilter', () => {
   const filed = { id: 't1', repositoryId: 'r1' };
   const unfiled = { id: 't2', repositoryId: null };
-  const waiting = new Set(['t2']);
 
   it('keeps everything without a filter', () => {
-    const all = { repo: null, needsYou: false };
-    expect([filed, unfiled].filter((t) => matchesBoardFilter(t, all, waiting))).toEqual([filed, unfiled]);
+    expect([filed, unfiled].filter((t) => matchesBoardFilter(t, { repo: null }))).toEqual([filed, unfiled]);
   });
 
   it('narrows to one repository or to tasks without one', () => {
-    expect(matchesBoardFilter(filed, { repo: 'r1', needsYou: false }, waiting)).toBe(true);
-    expect(matchesBoardFilter(unfiled, { repo: 'r1', needsYou: false }, waiting)).toBe(false);
-    expect(matchesBoardFilter(unfiled, { repo: 'none', needsYou: false }, waiting)).toBe(true);
-    expect(matchesBoardFilter(filed, { repo: 'none', needsYou: false }, waiting)).toBe(false);
-  });
-
-  it('combines the repository with the needs-you filter', () => {
-    expect(matchesBoardFilter(unfiled, { repo: null, needsYou: true }, waiting)).toBe(true);
-    expect(matchesBoardFilter(filed, { repo: null, needsYou: true }, waiting)).toBe(false);
-    expect(matchesBoardFilter(unfiled, { repo: 'r1', needsYou: true }, waiting)).toBe(false);
+    expect(matchesBoardFilter(filed, { repo: 'r1' })).toBe(true);
+    expect(matchesBoardFilter(unfiled, { repo: 'r1' })).toBe(false);
+    expect(matchesBoardFilter(unfiled, { repo: 'none' })).toBe(true);
+    expect(matchesBoardFilter(filed, { repo: 'none' })).toBe(false);
   });
 });
 

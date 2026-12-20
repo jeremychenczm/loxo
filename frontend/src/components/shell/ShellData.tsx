@@ -17,6 +17,8 @@ export interface ShellData {
   /** False until the first task list arrives. */
   tasksLoaded: boolean;
   tasksError: string | null;
+  /** Open requests for the user on tasks in `tasks`, oldest first. */
+  openRequests: HumanRequest[];
   /** Tasks with an open request for the user, each with the kind of its oldest one. */
   needsYou: ReadonlyMap<string, HumanRequestKind>;
   /** Settles once every source has answered or failed. */
@@ -30,17 +32,16 @@ const EMPTY: ShellData = {
   tasks: [],
   tasksLoaded: false,
   tasksError: null,
+  openRequests: [],
   needsYou: new Map(),
   refresh: async () => undefined,
 };
 
+/** Expects requests oldest first. */
 function oldestKindPerTask(requests: HumanRequest[]): Map<string, HumanRequestKind> {
-  const byTask = new Map<string, HumanRequest>();
-  for (const request of requests) {
-    const current = byTask.get(request.taskId);
-    if (!current || request.createdAt < current.createdAt) byTask.set(request.taskId, request);
-  }
-  return new Map([...byTask].map(([taskId, request]) => [taskId, request.kind]));
+  const byTask = new Map<string, HumanRequestKind>();
+  for (const request of requests) if (!byTask.has(request.taskId)) byTask.set(request.taskId, request.kind);
+  return byTask;
 }
 const ShellDataContext = createContext<ShellData>(EMPTY);
 
@@ -55,7 +56,7 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
-  const [needsYou, setNeedsYou] = useState<ReadonlyMap<string, HumanRequestKind>>(new Map());
+  const [requests, setRequests] = useState<HumanRequest[]>([]);
 
   // Each source settles on its own so one failing endpoint does not blank the rest.
   const refresh = useCallback(async () => {
@@ -70,7 +71,7 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
         },
         (err: unknown) => setTasksError(err instanceof Error ? err.message : 'Could not load tasks')
       ),
-      fetchAllOpenRequests().then((requests) => setNeedsYou(oldestKindPerTask(requests))),
+      fetchAllOpenRequests().then(setRequests),
     ]);
     setTasksLoaded(true);
   }, []);
@@ -93,9 +94,18 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
+  // Requests on cancelled or unknown tasks would count here but show nowhere, so they are left out.
+  const openRequests = useMemo(() => {
+    const known = new Set(tasks.map((t) => t.id));
+    return requests
+      .filter((r) => tasksError !== null || known.has(r.taskId))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  }, [requests, tasks, tasksError]);
+  const needsYou = useMemo(() => oldestKindPerTask(openRequests), [openRequests]);
+
   const value = useMemo(
-    () => ({ agents, repositories, providers, tasks, tasksLoaded, tasksError, needsYou, refresh }),
-    [agents, repositories, providers, tasks, tasksLoaded, tasksError, needsYou, refresh]
+    () => ({ agents, repositories, providers, tasks, tasksLoaded, tasksError, openRequests, needsYou, refresh }),
+    [agents, repositories, providers, tasks, tasksLoaded, tasksError, openRequests, needsYou, refresh]
   );
   return <ShellDataContext.Provider value={value}>{children}</ShellDataContext.Provider>;
 }

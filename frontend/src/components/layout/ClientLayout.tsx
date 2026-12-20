@@ -8,7 +8,9 @@ import { useAuthStore } from '@/store/auth';
 const PUBLIC_PATHS = new Set(['/', '/login', '/register']);
 /** Pages already on the new layout; the rest keep the old padding until they move. */
 const ownsLayout = (pathname: string) =>
-  ['/tasks', '/agents', '/repositories', '/settings'].some((root) => pathname === root || pathname.startsWith(`${root}/`));
+  ['/tasks', '/inbox', '/agents', '/repositories', '/settings'].some(
+    (root) => pathname === root || pathname.startsWith(`${root}/`)
+  );
 
 export function ClientLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();

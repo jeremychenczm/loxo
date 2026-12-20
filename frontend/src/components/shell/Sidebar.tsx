@@ -29,7 +29,7 @@ import { useShellData } from './ShellData';
 function TasksSection() {
   const pathname = usePathname();
   const filter = boardFilterOf(useSearchParams());
-  const { tasks, repositories, needsYou } = useShellData();
+  const { tasks, repositories, openRequests } = useShellData();
   const onBoard = pathname === '/tasks';
   const countIn = (repo: string | null) => tasks.filter((t) => t.repositoryId === repo).length;
   const unfiled = countIn(null);
@@ -41,15 +41,15 @@ function TasksSection() {
         icon={<CircleCheck size={17} />}
         label="All tasks"
         count={tasks.length}
-        active={onBoard && !filter.repo && !filter.needsYou}
+        active={onBoard && !filter.repo}
       />
       <NavRow
-        href={boardHref({ needsYou: true })}
+        href="/inbox"
         icon={<Inbox size={17} />}
         label="Needs you"
-        count={needsYou.size}
+        count={openRequests.length}
         hot
-        active={onBoard && filter.needsYou}
+        active={pathname === '/inbox'}
       />
       {(repositories.length > 0 || unfiled > 0) && <SectionLabel>Channels</SectionLabel>}
       {repositories.map((repo) => (
