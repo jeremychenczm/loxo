@@ -1,25 +1,38 @@
 'use client';
 
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { avatarUrl } from '@/lib/agents';
 import { assignCreatures, creatureFor, creatureSrc, initialsOf, type Creature } from '@/lib/avatars';
 import { cx } from '@/lib/cx';
 
-const RosterContext = createContext<Map<string, Creature> | null>(null);
+interface Roster {
+  creatures: Map<string, Creature>;
+  pictures: Map<string, string>;
+}
 
-/** Seats the user's agents on distinct creatures for everything rendered inside. */
+const RosterContext = createContext<Roster | null>(null);
+
+/** Seats the user's agents on distinct creatures, and knows which agents have an uploaded picture. */
 export function AvatarRosterProvider({
   agents,
   children,
 }: {
-  agents: ReadonlyArray<{ id: string; createdAt: string }>;
+  agents: ReadonlyArray<{ id: string; createdAt: string; avatarFile?: string | null; updatedAt?: string }>;
   children: ReactNode;
 }) {
-  const seats = useMemo(() => assignCreatures(agents), [agents]);
-  return <RosterContext.Provider value={seats}>{children}</RosterContext.Provider>;
+  const roster = useMemo(() => {
+    const pictures = new Map<string, string>();
+    for (const agent of agents) {
+      const url = avatarUrl({ id: agent.id, avatarFile: agent.avatarFile ?? null, updatedAt: agent.updatedAt });
+      if (url) pictures.set(agent.id, url);
+    }
+    return { creatures: assignCreatures(agents), pictures };
+  }, [agents]);
+  return <RosterContext.Provider value={roster}>{children}</RosterContext.Provider>;
 }
 
 export function useCreature(agentId: string): Creature {
-  return useContext(RosterContext)?.get(agentId) ?? creatureFor(agentId);
+  return useContext(RosterContext)?.creatures.get(agentId) ?? creatureFor(agentId);
 }
 
 export function AgentAvatar({
@@ -33,15 +46,17 @@ export function AgentAvatar({
   agentId: string;
   name: string;
   size?: number;
-  /** An uploaded picture; replaces the creature when present. */
+  /** An uploaded picture; replaces the creature. Defaults to the one the roster knows. */
   src?: string | null;
   offline?: boolean;
   className?: string;
 }) {
   const creature = useCreature(agentId);
+  const known = useContext(RosterContext)?.pictures.get(agentId) ?? null;
+  const picture = src ?? known;
   return (
     <img
-      src={src ?? creatureSrc(creature, size)}
+      src={picture ?? creatureSrc(creature, size)}
       alt={name}
       title={name}
       width={size}
@@ -49,7 +64,7 @@ export function AgentAvatar({
       draggable={false}
       className={cx(
         'shrink-0 select-none',
-        src ? 'rounded-lg object-cover' : 'object-contain',
+        picture ? 'rounded-lg object-cover' : 'object-contain',
         offline && 'opacity-55 grayscale',
         className
       )}

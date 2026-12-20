@@ -25,6 +25,7 @@ export interface Agent {
   status: string;
   execution: AgentExecution;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface Diagnostics {
@@ -69,8 +70,11 @@ export const deleteAgent = (id: string) =>
 export const fetchDiagnostics = (agentId: string) =>
   apiFetch<Diagnostics>(`/api/agents/${agentId}/diagnostics`);
 
-export const avatarUrl = (agent: Agent) =>
-  agent.avatarFile ? `${API_BASE}/api/agents/${agent.id}/avatar` : null;
+/** An uploaded picture's URL; the version changes with the agent, so a new upload is not served from cache. */
+export const avatarUrl = (agent: { id: string; avatarFile: string | null; updatedAt?: string }) =>
+  agent.avatarFile
+    ? `${API_BASE}/api/agents/${agent.id}/avatar${agent.updatedAt ? `?v=${encodeURIComponent(agent.updatedAt)}` : ''}`
+    : null;
 
 /** Multipart requests bypass apiFetch (no JSON content type). */
 async function multipart<T>(path: string, form: FormData): Promise<T> {
