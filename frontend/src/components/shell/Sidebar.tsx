@@ -184,7 +184,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   return (
     <div className="flex h-full w-[280px] flex-col pb-2.5 pl-1 pr-2 pt-3">
       <div className="mb-2 flex h-[34px] items-center justify-between pl-2.5 pr-0.5">
-        <Logo height={26} />
+        <Logo size={20} wordmark />
         {onCollapse && (
           <IconButton label="Collapse sidebar" onClick={onCollapse}>
             <PanelLeft size={18} />

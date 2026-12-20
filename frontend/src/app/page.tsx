@@ -27,7 +27,7 @@ export default function HomePage() {
   return (
     <div className="flex min-h-dvh flex-col bg-white">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-5 md:px-8">
-        <Logo height={30} />
+        <Logo size={24} wordmark />
         <nav className="flex items-center gap-2">
           <Link href="/login" className="rounded-full px-3 py-1.5 text-small font-medium text-fg-2 hover:bg-chip hover:text-fg">
             Sign in

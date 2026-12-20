@@ -163,7 +163,7 @@ function Frame({ children }: { children: ReactNode }) {
               <Menu size={20} />
             </IconButton>
             <Link href="/tasks" aria-label="Home">
-              <Logo height={22} />
+              <Logo size={18} wordmark />
             </Link>
             <Link
               href="/tasks/new"

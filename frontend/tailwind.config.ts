@@ -61,6 +61,7 @@ const config: Config = {
         'pixel-lg': '0 2px 6px rgba(17,17,17,0.12)',
       },
       animation: {
+        bob: 'bob 3.6s ease-in-out infinite',
         shake: 'shake 0.3s ease-in-out infinite',
         'bounce-pixel': 'bounce-pixel 1s ease-in-out infinite',
         float: 'float 3s ease-in-out infinite',
@@ -69,6 +70,10 @@ const config: Config = {
         'blink-steps': 'blink-steps 0.9s steps(2, start) infinite',
       },
       keyframes: {
+        bob: {
+          '0%, 100%': { transform: 'translateY(0)' },
+          '50%': { transform: 'translateY(-4px)' },
+        },
         shake: {
           '0%, 100%': { transform: 'translateX(0)' },
           '25%': { transform: 'translateX(-1px)' },

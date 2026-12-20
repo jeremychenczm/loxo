@@ -9,6 +9,7 @@ import { AgentAvatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { PillButton } from '@/components/ui/Chip';
 import { Checkbox, Switch } from '@/components/ui/Controls';
+import { Logo } from '@/components/ui/Logo';
 import { RUNTIME_LABELS, type Agent } from '@/lib/agents';
 import { fetchCrews, type Crew } from '@/lib/crews';
 import { cx } from '@/lib/cx';
@@ -184,6 +185,31 @@ function CrewPicker({
   );
 }
 
+/** Two creatures lying on the composer's top edge, their lower halves behind it. Decoration only. */
+function PerchedCreatures() {
+  return (
+    <div aria-hidden className="pointer-events-none hidden sm:block">
+      <img
+        src="/avatars/large/cheer.png"
+        alt=""
+        width={92}
+        height={92}
+        draggable={false}
+        className="absolute left-9 top-[-65px] z-0 motion-safe:animate-bob"
+      />
+      <img
+        src="/avatars/large/sparkle.png"
+        alt=""
+        width={84}
+        height={84}
+        draggable={false}
+        className="absolute right-9 top-[-59px] z-0 motion-safe:animate-bob"
+        style={{ animationDelay: '0.9s' }}
+      />
+    </div>
+  );
+}
+
 export function NewTaskPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -278,75 +304,82 @@ export function NewTaskPage() {
     );
 
   return (
-    <div className="h-full overflow-y-auto">
-      <header className="flex h-14 items-center px-4 md:pl-6 md:pr-5">
+    <div className="flex h-full flex-col overflow-y-auto">
+      <header className="flex h-14 shrink-0 items-center px-4 md:pl-6 md:pr-5">
         <h1 className="text-[15px] font-semibold">New task</h1>
       </header>
-      <div className="flex flex-col items-center px-4 pb-10 pt-6 md:px-8 md:pt-[clamp(32px,14vh,140px)]">
+      {/* Centered a little above the middle, so short pages do not leave the bottom empty. */}
+      <div className="flex flex-1 flex-col items-center justify-center px-4 pb-[calc(40px+8vh)] pt-6 md:px-8">
         <div className="w-full max-w-[720px]">
-          <h2 className="mb-6 text-center text-[22px] font-medium tracking-[-0.2px] md:mb-7 md:text-[28px]">
-            What should the team work on?
+          <h2 className="mb-6 flex items-center justify-center gap-2.5 text-center text-[22px] font-medium tracking-[-0.2px] sm:mb-[52px] md:text-[28px]">
+            <Logo size={24} className="hidden sm:block" />
+            What are we building today?
           </h2>
-          <div className="rounded-[26px] border border-line-strong bg-white pb-3.5 pl-5 pr-4 pt-[18px] shadow-[0_4px_18px_rgba(0,0,0,0.05)]">
-            <textarea
-              ref={input}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void start();
-                }
-              }}
-              readOnly={locked}
-              autoFocus
-              rows={3}
-              maxLength={10000}
-              aria-label="What should the team work on?"
-              placeholder="Describe the change you want. The first sentence becomes the task's title."
-              className="block max-h-[45vh] min-h-[78px] w-full resize-none bg-transparent pr-1 text-[16px] leading-[26px] placeholder:text-fg-3 focus-visible:outline-none"
-            />
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <SelectPill
-                ariaLabel="Repository"
-                icon={<Hash size={13} className="shrink-0 text-fg-3" />}
-                label={repository ? repository.name : <span className="text-fg-2">No repository</span>}
-                value={repository?.id ?? ''}
-                onChange={setRepositoryId}
-                disabled={locked}
-              >
-                <option value="">No repository</option>
-                {repositories.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </SelectPill>
-              {choice && agents.length > 0 && (
-                <SelectPill
-                  ariaLabel="Lead"
-                  hint="Lead"
-                  label={agents.find((a) => a.id === choice.leadAgentId)?.name ?? 'Choose'}
-                  value={choice.leadAgentId ?? ''}
-                  onChange={(id) => setChoice(withLead(choice, id))}
-                  disabled={locked}
-                >
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </SelectPill>
-              )}
-              {choice && choice.planFirst && agents.length > 0 && (
-                <CrewPicker choice={choice} agents={agents} crews={crews} disabled={locked} onChange={setChoice} />
-              )}
-            </div>
-            <div className="mt-3.5 flex items-center gap-2.5">
-              <span className="min-w-0 flex-1 text-small text-fg-3">{tasksLoaded && status}</span>
-              <Button variant="primary" onClick={() => void start()} disabled={!ready} className="h-9 px-[18px] text-ui">
-                {busy ? 'Starting...' : created ? 'Try again' : 'Start'}
-              </Button>
+          <div className="relative">
+            <PerchedCreatures />
+            <div className="relative z-[1] rounded-[26px] border border-line-strong bg-white pb-3.5 pl-5 pr-4 pt-[18px] shadow-[0_4px_18px_rgba(0,0,0,0.05)]">
+              <textarea
+                ref={input}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void start();
+                  }
+                }}
+                readOnly={locked}
+                autoFocus
+                rows={2}
+                maxLength={10000}
+                aria-label="What are we building today?"
+                placeholder="Describe the change you want. The first sentence becomes the task's title."
+                className="block max-h-[45vh] min-h-[52px] w-full resize-none bg-transparent pr-1 text-[16px] leading-[26px] placeholder:text-fg-3 focus-visible:outline-none"
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <SelectPill
+                    ariaLabel="Repository"
+                    icon={<Hash size={13} className="shrink-0 text-fg-3" />}
+                    label={repository ? repository.name : <span className="text-fg-2">No repository</span>}
+                    value={repository?.id ?? ''}
+                    onChange={setRepositoryId}
+                    disabled={locked}
+                  >
+                    <option value="">No repository</option>
+                    {repositories.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </SelectPill>
+                  {choice && agents.length > 0 && (
+                    <SelectPill
+                      ariaLabel="Lead"
+                      hint="Lead"
+                      label={agents.find((a) => a.id === choice.leadAgentId)?.name ?? 'Choose'}
+                      value={choice.leadAgentId ?? ''}
+                      onChange={(id) => setChoice(withLead(choice, id))}
+                      disabled={locked}
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </SelectPill>
+                  )}
+                  {choice && choice.planFirst && agents.length > 0 && (
+                    <CrewPicker choice={choice} agents={agents} crews={crews} disabled={locked} onChange={setChoice} />
+                  )}
+                </div>
+                <div className="ml-auto flex min-w-0 items-center gap-2.5">
+                  <span className="min-w-0 text-right text-small text-fg-3">{tasksLoaded && status}</span>
+                  <Button variant="primary" onClick={() => void start()} disabled={!ready} className="h-9 px-[18px] text-ui">
+                    {busy ? 'Starting...' : created ? 'Try again' : 'Start'}
+                  </Button>
+                </div>
+              </div>
             </div>
           </div>
 
