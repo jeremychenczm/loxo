@@ -5,10 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useShellData } from '@/components/shell/ShellData';
 import { Button } from '@/components/ui/Button';
+import { RadioCards } from '@/components/ui/Controls';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { CrumbHeader, ErrorNote, errorText } from '@/components/ui/Settings';
 import { createAgent, RUNTIME_LABELS, RUNTIMES, type Runtime } from '@/lib/agents';
-import { cx } from '@/lib/cx';
 import { usePageTitle } from '@/lib/page-title';
 
 const RUNTIME_NOTES: Record<Runtime, string> = {
@@ -64,42 +64,13 @@ export function NewAgentPage() {
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} />
         </Field>
 
-        <fieldset>
-          <legend className="mb-2 text-small font-medium">Runs on</legend>
-          <div className="flex flex-col gap-2">
-            {RUNTIMES.map((option) => (
-              <label
-                key={option}
-                className={cx(
-                  'flex cursor-pointer gap-3 rounded-[10px] border px-3.5 py-3 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent',
-                  runtime === option ? 'border-accent bg-accent-wash' : 'border-line-strong hover:bg-side'
-                )}
-              >
-                <input
-                  type="radio"
-                  name="runtime"
-                  value={option}
-                  checked={runtime === option}
-                  onChange={() => setRuntime(option)}
-                  className="sr-only"
-                />
-                <span
-                  aria-hidden
-                  className={cx(
-                    'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
-                    runtime === option ? 'border-accent' : 'border-fg-3'
-                  )}
-                >
-                  {runtime === option && <span className="h-2 w-2 rounded-full bg-accent" />}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-ui font-medium">{RUNTIME_LABELS[option]}</span>
-                  <span className="mt-0.5 block text-small text-fg-2">{RUNTIME_NOTES[option]}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <RadioCards
+          name="runtime"
+          legend="Runs on"
+          options={RUNTIMES.map((option) => ({ value: option, label: RUNTIME_LABELS[option], note: RUNTIME_NOTES[option] }))}
+          value={runtime}
+          onChange={setRuntime}
+        />
 
         {error && <ErrorNote>{error}</ErrorNote>}
 

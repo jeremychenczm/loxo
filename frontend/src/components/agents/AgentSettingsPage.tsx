@@ -6,6 +6,7 @@ import { ImageUp } from 'lucide-react';
 import { useShellData } from '@/components/shell/ShellData';
 import { AgentAvatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
+import { CheckList } from '@/components/ui/CheckList';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { CrumbHeader, ErrorNote, errorText, SavedNote, SettingsSection } from '@/components/ui/Settings';
 import {
@@ -25,7 +26,6 @@ import { readinessOf } from '@/lib/agent-checks';
 import { ApiError } from '@/lib/api';
 import { usePageTitle } from '@/lib/page-title';
 import { fetchProviders, type ProviderView } from '@/lib/providers';
-import { CheckList } from './CheckList';
 
 export function AgentSettingsPage({ agentId }: { agentId: string }) {
   const { refresh } = useShellData();

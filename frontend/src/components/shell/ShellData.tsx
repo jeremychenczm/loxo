@@ -4,12 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { usePathname } from 'next/navigation';
 import { fetchAgents, type Agent } from '@/lib/agents';
 import { fetchAllOpenRequests, type HumanRequest, type HumanRequestKind } from '@/lib/human-requests';
+import { fetchProviders, type ProviderView } from '@/lib/providers';
 import { fetchRepositories, type Repository } from '@/lib/repositories';
 import { fetchTasks, type Task } from '@/lib/tasks';
 
 export interface ShellData {
   agents: Agent[];
   repositories: Repository[];
+  providers: ProviderView[];
   /** Every task that is not cancelled. */
   tasks: Task[];
   /** False until the first task list arrives. */
@@ -24,6 +26,7 @@ export interface ShellData {
 const EMPTY: ShellData = {
   agents: [],
   repositories: [],
+  providers: [],
   tasks: [],
   tasksLoaded: false,
   tasksError: null,
@@ -48,6 +51,7 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [providers, setProviders] = useState<ProviderView[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -58,6 +62,7 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
     await Promise.allSettled([
       fetchAgents().then(setAgents),
       fetchRepositories().then(setRepositories),
+      fetchProviders().then(setProviders),
       fetchTasks().then(
         ({ tasks: all }) => {
           setTasks(all.filter((t) => t.status !== 'cancelled'));
@@ -89,8 +94,8 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo(
-    () => ({ agents, repositories, tasks, tasksLoaded, tasksError, needsYou, refresh }),
-    [agents, repositories, tasks, tasksLoaded, tasksError, needsYou, refresh]
+    () => ({ agents, repositories, providers, tasks, tasksLoaded, tasksError, needsYou, refresh }),
+    [agents, repositories, providers, tasks, tasksLoaded, tasksError, needsYou, refresh]
   );
   return <ShellDataContext.Provider value={value}>{children}</ShellDataContext.Provider>;
 }

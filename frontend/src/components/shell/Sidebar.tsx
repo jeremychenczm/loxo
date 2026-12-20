@@ -21,6 +21,7 @@ import { IconButton } from '@/components/ui/Button';
 import { Tag } from '@/components/ui/Chip';
 import { Logo } from '@/components/ui/Logo';
 import { boardFilterOf, boardHref, sectionOf } from '@/lib/nav';
+import { VENDOR_LABELS } from '@/lib/providers';
 import { useAuthStore } from '@/store/auth';
 import { NavRow, SectionLabel } from './NavRow';
 import { useShellData } from './ShellData';
@@ -144,13 +145,35 @@ function ReposSection() {
 
 function SettingsSection() {
   const pathname = usePathname();
+  const { providers } = useShellData();
   return (
-    <NavRow
-      href="/settings/providers"
-      icon={<KeyRound size={17} />}
-      label="Providers"
-      active={pathname.startsWith('/settings/providers')}
-    />
+    <>
+      <NavRow
+        href="/settings/providers/new"
+        icon={<Plus size={17} />}
+        label="Add provider"
+        active={pathname === '/settings/providers/new'}
+      />
+      <NavRow
+        href="/settings/providers"
+        icon={<KeyRound size={17} />}
+        label="All providers"
+        count={providers.length}
+        active={pathname === '/settings/providers'}
+      />
+      <SectionLabel>Providers</SectionLabel>
+      {providers.map((provider) => (
+        <NavRow
+          key={provider.id}
+          href={`/settings/providers/${provider.id}`}
+          icon={<KeyRound size={16} className="text-fg-3" />}
+          label={provider.name}
+          hint={VENDOR_LABELS[provider.vendor]}
+          active={pathname === `/settings/providers/${provider.id}`}
+        />
+      ))}
+      {providers.length === 0 && <p className="px-2.5 py-1 text-small text-fg-3">No providers yet.</p>}
+    </>
   );
 }
 

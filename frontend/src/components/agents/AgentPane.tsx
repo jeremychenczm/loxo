@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Settings } from 'lucide-react';
 import { AgentAvatar, PersonAvatar } from '@/components/ui/Avatar';
 import { LinkButton } from '@/components/ui/Button';
+import { CheckList } from '@/components/ui/CheckList';
 import { activityOf, placeOf, recentWorkOf, weekOf, workTime, type AgentActivity, type RecentWork } from '@/lib/agent-activity';
 import { abilitiesOf, readinessOf } from '@/lib/agent-checks';
 import { fetchDiagnostics, type Agent, type Diagnostics } from '@/lib/agents';
@@ -14,7 +15,6 @@ import { fetchRuns, type Run } from '@/lib/runs';
 import { fetchTasks } from '@/lib/tasks';
 import { relativeTime } from '@/lib/time';
 import { formatDuration } from '@/lib/timeline';
-import { CheckList } from './CheckList';
 
 function Prop({ label, children }: { label: string; children: ReactNode }) {
   return (

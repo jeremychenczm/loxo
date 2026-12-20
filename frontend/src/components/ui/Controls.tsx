@@ -102,3 +102,60 @@ export function Checkbox({
     </button>
   );
 }
+
+/** One bordered card per option, each with a title and a line of explanation. */
+export function RadioCards<T extends string>({
+  name,
+  legend,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  legend: string;
+  options: ReadonlyArray<{ value: T; label: string; note: ReactNode }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset>
+      <legend className="mb-2 text-small font-medium">{legend}</legend>
+      <div className="flex flex-col gap-2">
+        {options.map((option) => {
+          const on = option.value === value;
+          return (
+            <label
+              key={option.value}
+              className={cx(
+                'flex cursor-pointer gap-3 rounded-[10px] border px-3.5 py-3 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent',
+                on ? 'border-accent bg-accent-wash' : 'border-line-strong hover:bg-side'
+              )}
+            >
+              <input
+                type="radio"
+                name={name}
+                value={option.value}
+                checked={on}
+                onChange={() => onChange(option.value)}
+                className="sr-only"
+              />
+              <span
+                aria-hidden
+                className={cx(
+                  'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                  on ? 'border-accent' : 'border-fg-3'
+                )}
+              >
+                {on && <span className="h-2 w-2 rounded-full bg-accent" />}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-ui font-medium">{option.label}</span>
+                <span className="mt-0.5 block text-small text-fg-2">{option.note}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}

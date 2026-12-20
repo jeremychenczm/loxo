@@ -1,12 +1,5 @@
 import { RUNTIME_LABELS, type AgentPermissionLevel, type Diagnostics, type Runtime } from './agents';
-
-/** ok: check; bad: red cross; off: gray cross, for things ruled out by design; neutral: dash. */
-export type CheckTone = 'ok' | 'bad' | 'off' | 'neutral';
-
-export interface CheckItem {
-  tone: CheckTone;
-  text: string;
-}
+import { cliVersion, type CheckItem } from './check-items';
 
 /** Whether an agent can work: its command-line tool, then its provider key. */
 export function readinessOf(runtime: Runtime, diagnostics: Diagnostics, providerName?: string): CheckItem[] {
@@ -15,7 +8,7 @@ export function readinessOf(runtime: Runtime, diagnostics: Diagnostics, provider
     runtime === 'api'
       ? { tone: 'ok', text: 'Needs no command-line tool' }
       : diagnostics.cli.available
-        ? { tone: 'ok', text: `${[label, versionOf(diagnostics.cli.version)].filter(Boolean).join(' ')} is installed` }
+        ? { tone: 'ok', text: `${[label, cliVersion(diagnostics.cli.version)].filter(Boolean).join(' ')} is installed` }
         : { tone: 'bad', text: `${label} is not installed: ${diagnostics.cli.error || 'not found'}` };
   const provider = diagnostics.provider;
   const key: CheckItem = !provider
@@ -26,11 +19,6 @@ export function readinessOf(runtime: Runtime, diagnostics: Diagnostics, provider
       ? { tone: 'ok', text: `Uses ${providerName ?? provider.vendor} (${provider.modelCount} models)` }
       : { tone: 'bad', text: `Its provider is ${provider.vendor}, which ${label} cannot use` };
   return [tool, key];
-}
-
-/** The version number alone; CLIs often print their own name after it. */
-function versionOf(raw: string): string {
-  return raw.match(/\d+(?:\.\d+)+(?:[-+][\w.]+)?/)?.[0] ?? raw.trim();
 }
 
 const NO_MERGE = 'Merge into the base branch; Loxo merges after you approve';
