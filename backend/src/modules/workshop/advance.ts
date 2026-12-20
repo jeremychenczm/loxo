@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import { db, type Tx } from '../../db/client';
 import { canonicalJson } from '../../lib/canonical-json';
@@ -517,8 +517,17 @@ async function applyAction(tx: Tx, task: Task, action: Action, queued: Run[]): P
   }
 }
 
-/** Ends a workshop: running dispatches are told to stop, and queued runs of a stopped workshop are refused at admission. */
-export async function stopWorkshopWithin(tx: Tx, task: Task, cause: Record<string, unknown>): Promise<void> {
+/**
+ * Ends a workshop: running dispatches are told to stop, queued runs of a stopped workshop are refused at admission,
+ * and its open requests are closed, since nothing acts on their answers any more. `answering` is the request whose
+ * answer stops the workshop; it is left for that answer. Retry requests stay with the recovery service.
+ */
+export async function stopWorkshopWithin(
+  tx: Tx,
+  task: Task,
+  cause: Record<string, unknown>,
+  answering?: string
+): Promise<void> {
   await moveToPhase(tx, task, task.phase, 'stopped', task.cycle, task.round, cause);
   await tx
     .update(dispatches)
@@ -528,6 +537,17 @@ export async function stopWorkshopWithin(tx: Tx, task: Task, cause: Record<strin
         eq(dispatches.taskId, task.id),
         inArray(dispatches.status, ['pending', 'running']),
         isNull(dispatches.cancelRequestedAt)
+      )
+    );
+  await tx
+    .update(humanRequests)
+    .set({ status: 'cancelled', answeredAt: sql`now()` })
+    .where(
+      and(
+        eq(humanRequests.taskId, task.id),
+        eq(humanRequests.status, 'open'),
+        ne(humanRequests.kind, 'retry'),
+        answering ? ne(humanRequests.id, answering) : undefined
       )
     );
 }

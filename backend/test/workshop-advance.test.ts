@@ -243,6 +243,37 @@ describe('advancing', () => {
     const res = await request(app).post(`/api/human-requests/${req!.id}/answer`).set(auth()).send({ choice: 'stop' });
     expect(res.status).toBe(200);
     expect(await taskRow(id)).toMatchObject({ phase: 'stopped', status: 'cancelled' });
+    const [after] = await db.select().from(humanRequests).where(eq(humanRequests.id, req!.id));
+    expect(after).toMatchObject({ status: 'answered', answer: { choice: 'stop' } });
+  });
+
+  it('closes open requests when a person stops the workshop, leaving retry requests to recovery', async () => {
+    const id = await newWorkshop();
+    await request(app).post(`/api/tasks/${id}/start`).set(auth());
+    const peerDispatch = (await dispatchRows(id)).find((d) => d.agentId === peer)!;
+    await db.update(dispatches).set({ status: 'failed' }).where(eq(dispatches.id, peerDispatch.id));
+    await flag(id);
+    await advanceTask(id);
+    await flag(id);
+    await advanceTask(id);
+    const [retry] = await db
+      .insert(humanRequests)
+      .values({ taskId: id, kind: 'retry', choices: ['retry', 'stop'], expiresAt: new Date(Date.now() + 60_000) })
+      .returning();
+    const before = await db.select().from(humanRequests).where(eq(humanRequests.taskId, id));
+    expect(before.filter((r) => r.kind === 'member_failed' && r.status === 'open')).toHaveLength(1);
+
+    const res = await request(app).post(`/api/tasks/${id}/stop`).set(auth());
+    expect(res.status).toBe(200);
+
+    const after = await db.select().from(humanRequests).where(eq(humanRequests.taskId, id));
+    for (const row of after.filter((r) => r.id !== retry!.id)) {
+      expect(row.status).toBe('cancelled');
+      expect(row.answeredAt).not.toBeNull();
+    }
+    expect(after.find((r) => r.id === retry!.id)!.status).toBe('open');
+    const listed = await request(app).get(`/api/human-requests?status=open&taskId=${id}`).set(auth());
+    expect(listed.body.requests.map((r: { id: string }) => r.id)).toEqual([retry!.id]);
   });
 
   it('retries after an engine_error answer of retry, counting failures from zero', async () => {

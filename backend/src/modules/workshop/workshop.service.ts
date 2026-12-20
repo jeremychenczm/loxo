@@ -98,7 +98,7 @@ export async function noteEngineRequestAnswered(
   if (opId) return answerFailedOperation(tx, task, opId, choice, request.id);
   if (task.playbook === 'legacy') return [];
   if (request.dedupeKey === ENGINE_ERROR_KEY && choice === 'stop') {
-    await stopWorkshopWithin(tx, task, { engineError: request.id });
+    await stopWorkshopWithin(tx, task, { engineError: request.id }, request.id);
     return [];
   }
   await tx
@@ -130,7 +130,7 @@ async function answerFailedOperation(
   } else if (choice === 'stop') {
     await tx.update(platformOps).set({ status: 'cancelled', updatedAt: new Date() }).where(eq(platformOps.id, op.id));
     if (task.phase !== null && task.phase !== 'done' && task.phase !== 'stopped') {
-      await stopWorkshopWithin(tx, task, { platformOp: op.id, request: requestId });
+      await stopWorkshopWithin(tx, task, { platformOp: op.id, request: requestId }, requestId);
     }
   }
   await tx.update(tasks).set({ advancePending: true }).where(eq(tasks.id, task.id));
