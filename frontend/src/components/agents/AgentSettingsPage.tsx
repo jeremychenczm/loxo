@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, ChevronRight, ImageUp } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ImageUp } from 'lucide-react';
 import { useShellData } from '@/components/shell/ShellData';
 import { AgentAvatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, Select, Textarea } from '@/components/ui/Field';
+import { CrumbHeader, ErrorNote, errorText, SavedNote, SettingsSection } from '@/components/ui/Settings';
 import {
   avatarUrl,
   fetchAgent,
@@ -25,24 +26,6 @@ import { ApiError } from '@/lib/api';
 import { usePageTitle } from '@/lib/page-title';
 import { fetchProviders, type ProviderView } from '@/lib/providers';
 import { CheckList } from './CheckList';
-
-function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="border-t border-line py-6">
-      <h2 className="text-[15px] font-semibold">{title}</h2>
-      {hint && <p className="mt-1 text-small text-fg-2">{hint}</p>}
-      <div className="mt-4 flex flex-col gap-4">{children}</div>
-    </section>
-  );
-}
-
-function Saved({ show }: { show: boolean }) {
-  return show ? (
-    <span role="status" className="flex items-center gap-1 text-small text-fg-2">
-      <Check size={14} className="text-accent" /> Saved
-    </span>
-  ) : null;
-}
 
 export function AgentSettingsPage({ agentId }: { agentId: string }) {
   const { refresh } = useShellData();
@@ -64,7 +47,7 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
         setName(a.name);
         setDescription(a.description);
       },
-      (err: unknown) => (err instanceof ApiError && err.status === 404 ? setMissing(true) : setError(messageOf(err)))
+      (err: unknown) => (err instanceof ApiError && err.status === 404 ? setMissing(true) : setError(errorText(err)))
     );
     fetchProviders().then(setProviders, () => setProviders([]));
   }, [agentId]);
@@ -97,7 +80,7 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
     try {
       return await task();
     } catch (err) {
-      setError(messageOf(err));
+      setError(errorText(err));
       return undefined;
     } finally {
       setBusy(null);
@@ -142,17 +125,13 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="flex h-14 items-center gap-1.5 px-4 text-ui md:pl-6 md:pr-5">
-        <Link href="/agents" className="truncate text-fg-2 hover:text-fg">
-          People and agents
-        </Link>
-        <ChevronRight size={14} className="shrink-0 text-fg-3" />
-        <Link href={`/agents/${agent.id}`} className="truncate text-fg-2 hover:text-fg">
-          {agent.name}
-        </Link>
-        <ChevronRight size={14} className="shrink-0 text-fg-3" />
-        <h1 className="shrink-0 font-semibold">Settings</h1>
-      </header>
+      <CrumbHeader
+        trail={[
+          { href: '/agents', label: 'People and agents' },
+          { href: `/agents/${agent.id}`, label: agent.name },
+        ]}
+        title="Settings"
+      />
 
       <div className="mx-auto max-w-[640px] px-4 pb-16 pt-4 md:px-6">
         <div className="flex items-center gap-4 pb-6">
@@ -177,12 +156,12 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
         </div>
 
         {error && (
-          <div role="alert" className="mb-4 rounded-[10px] bg-danger-soft px-3 py-2 text-small text-danger">
-            {error}
+          <div className="mb-4">
+            <ErrorNote>{error}</ErrorNote>
           </div>
         )}
 
-        <Section title="Profile">
+        <SettingsSection title="Profile">
           <form onSubmit={(e) => void saveProfile(e)} className="flex flex-col gap-4">
             <Field label="Name">
               <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required />
@@ -194,12 +173,12 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
               <Button type="submit" variant="primary" disabled={!profileChanged || !name.trim() || busy === 'profile'}>
                 {busy === 'profile' ? 'Saving...' : 'Save'}
               </Button>
-              <Saved show={saved === 'profile' && !profileChanged} />
+              <SavedNote show={saved === 'profile' && !profileChanged} />
             </div>
           </form>
-        </Section>
+        </SettingsSection>
 
-        <Section
+        <SettingsSection
           title="Model"
           hint={
             agent.runtime === 'api'
@@ -249,22 +228,18 @@ export function AgentSettingsPage({ agentId }: { agentId: string }) {
               </Select>
             </Field>
           )}
-          <Saved show={saved === 'model'} />
-        </Section>
+          <SavedNote show={saved === 'model'} />
+        </SettingsSection>
 
-        <Section title="Ready to work" hint="Checks that the tool is installed and the provider key fits this agent.">
+        <SettingsSection title="Ready to work" hint="Checks that the tool is installed and the provider key fits this agent.">
           <div>
             <Button onClick={() => void check()} disabled={busy === 'check'}>
               {busy === 'check' ? 'Checking...' : 'Run check'}
             </Button>
           </div>
           {diagnostics && <CheckList label="Check results" items={readinessOf(agent.runtime, diagnostics, provider?.name)} />}
-        </Section>
+        </SettingsSection>
       </div>
     </div>
   );
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : 'Something went wrong.';
 }

@@ -2,7 +2,20 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CircleCheck, Folder, Hash, Inbox, KeyRound, LogOut, PanelLeft, Pencil, Plus, UserPlus, Users } from 'lucide-react';
+import {
+  CircleCheck,
+  Folder,
+  FolderTree,
+  Hash,
+  Inbox,
+  KeyRound,
+  LogOut,
+  PanelLeft,
+  Pencil,
+  Plus,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { AgentAvatar, PersonAvatar } from '@/components/ui/Avatar';
 import { IconButton } from '@/components/ui/Button';
 import { Tag } from '@/components/ui/Chip';
@@ -96,18 +109,32 @@ function TeamSection() {
 }
 
 function ReposSection() {
+  const pathname = usePathname();
   const { repositories } = useShellData();
   return (
     <>
-      <NavRow href="/repositories" icon={<Plus size={17} />} label="Add repository" />
+      <NavRow
+        href="/repositories/new"
+        icon={<Plus size={17} />}
+        label="Add repository"
+        active={pathname === '/repositories/new'}
+      />
+      <NavRow
+        href="/repositories"
+        icon={<FolderTree size={17} />}
+        label="All repositories"
+        count={repositories.length}
+        active={pathname === '/repositories'}
+      />
       <SectionLabel>Repositories</SectionLabel>
       {repositories.map((repo) => (
         <NavRow
           key={repo.id}
-          href={`/repositories#repo-${repo.id}`}
+          href={`/repositories/${repo.id}`}
           icon={<Folder size={16} />}
           label={repo.name}
           hint={repo.defaultBranch}
+          active={pathname === `/repositories/${repo.id}`}
         />
       ))}
       {repositories.length === 0 && <p className="px-2.5 py-1 text-small text-fg-3">No repositories yet.</p>}

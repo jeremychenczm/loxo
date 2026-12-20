@@ -3,10 +3,10 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { ChevronRight } from 'lucide-react';
 import { useShellData } from '@/components/shell/ShellData';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, Textarea } from '@/components/ui/Field';
+import { CrumbHeader, ErrorNote, errorText } from '@/components/ui/Settings';
 import { createAgent, RUNTIME_LABELS, RUNTIMES, type Runtime } from '@/lib/agents';
 import { cx } from '@/lib/cx';
 import { usePageTitle } from '@/lib/page-title';
@@ -37,20 +37,14 @@ export function NewAgentPage() {
       void refresh();
       router.push(`/agents/${agent.id}/settings`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the agent.');
+      setError(errorText(err, 'Could not create the agent.'));
       setBusy(false);
     }
   };
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="flex h-14 items-center gap-1.5 px-4 text-ui md:pl-6 md:pr-5">
-        <Link href="/agents" className="truncate text-fg-2 hover:text-fg">
-          People and agents
-        </Link>
-        <ChevronRight size={14} className="shrink-0 text-fg-3" />
-        <h1 className="shrink-0 font-semibold">New agent</h1>
-      </header>
+      <CrumbHeader trail={[{ href: '/agents', label: 'People and agents' }]} title="New agent" />
 
       <form onSubmit={(e) => void submit(e)} className="mx-auto flex max-w-[640px] flex-col gap-5 px-4 pb-16 pt-4 md:px-6">
         <p className="text-small text-fg-2">Pick where it runs. You choose its provider and model on the next screen.</p>
@@ -107,11 +101,7 @@ export function NewAgentPage() {
           </div>
         </fieldset>
 
-        {error && (
-          <div role="alert" className="rounded-[10px] bg-danger-soft px-3 py-2 text-small text-danger">
-            {error}
-          </div>
-        )}
+        {error && <ErrorNote>{error}</ErrorNote>}
 
         <div className="flex items-center gap-2">
           <Button type="submit" variant="primary" disabled={!name.trim() || busy}>
