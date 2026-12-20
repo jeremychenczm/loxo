@@ -43,7 +43,7 @@ export default function HomePage() {
           {CREATURES.map((creature) => (
             <img
               key={creature}
-              src={creatureSrc(creature, 64)}
+              src={creatureSrc(creature)}
               alt=""
               width={64}
               height={64}

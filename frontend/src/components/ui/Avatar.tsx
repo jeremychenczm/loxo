@@ -56,7 +56,7 @@ export function AgentAvatar({
   const picture = src ?? known;
   return (
     <img
-      src={picture ?? creatureSrc(creature, size)}
+      src={picture ?? creatureSrc(creature)}
       alt={name}
       title={name}
       width={size}

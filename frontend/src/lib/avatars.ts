@@ -7,15 +7,12 @@ export const CREATURES = [
   'wave',
   'pencil',
   'coffee',
-  'bookmark',
+  'checklist',
 ] as const;
 export type Creature = (typeof CREATURES)[number];
 
-/** Below this size the drawing's thin lines vanish, so a heavier cut is used. */
-export const LARGE_AVATAR_PX = 44;
-
-export function creatureSrc(creature: Creature, size: number): string {
-  return `/avatars/${creature}-${size >= LARGE_AVATAR_PX ? 'n' : 's'}.png`;
+export function creatureSrc(creature: Creature): string {
+  return `/avatars/${creature}.png`;
 }
 
 function fnv1a(input: string): number {

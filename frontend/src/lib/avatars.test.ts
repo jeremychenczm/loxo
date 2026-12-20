@@ -55,9 +55,8 @@ describe('assignCreatures', () => {
 });
 
 describe('creatureSrc', () => {
-  it('uses the heavier cut below the large size', () => {
-    expect(creatureSrc('wave', 24)).toBe('/avatars/wave-s.png');
-    expect(creatureSrc('wave', 44)).toBe('/avatars/wave-n.png');
+  it('serves one drawing per creature', () => {
+    expect(creatureSrc('wave')).toBe('/avatars/wave.png');
   });
 });
 
