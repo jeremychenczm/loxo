@@ -1,105 +1,15 @@
-@font-face {
-  font-family: 'Departure Mono';
-  src: url('/fonts/DepartureMono-Regular.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --pixel-ink: #111111;
-  --pixel-paper: #ffffff;
-  --pixel-panel: #ffffff;
-  --pixel-gray: #757575;
-  --pixel-blue: #a9721c;
-  --pixel-green: #2f8a4c;
-  --pixel-amber: #f2b03d;
-  --pixel-red: #c94141;
-  /* UI text is IBM Plex Sans (injected by next/font as --font-sans); the pixel
-     face survives as the ticket font for legacy task surfaces only. */
-  --font-main: var(--font-sans), system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-ticket: 'Departure Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 body {
-  font-family: var(--font-main);
+  font-family: var(--font-sans), system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 14px;
   line-height: 1.5;
   background-color: #ffffff;
   color: #0d0d0d;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
-}
-
-.font-pixel {
-  font-family: var(--font-ticket);
-  letter-spacing: 0;
-}
-
-.brand-large {
-  font-family: var(--font-main);
-  font-size: 1.5em;
-  letter-spacing: 0.02em;
-  line-height: 1.1;
-}
-
-/* Pixel-font-friendly text scale */
-.text-xs { font-size: 11px !important; }
-.text-sm { font-size: 12px !important; }
-.text-base { font-size: 14px !important; }
-.text-lg { font-size: 16px !important; }
-.text-xl { font-size: 18px !important; }
-.text-2xl { font-size: 22px !important; }
-.text-3xl { font-size: 26px !important; }
-.text-4xl { font-size: 32px !important; }
-
-/* Chamfered corners: the pixel signature. Wrap in .pixel-notch-frame (ink
-   backing acts as a 1px border that follows the cut) when an outline is needed. */
-.pixel-notch {
-  clip-path: polygon(
-    6px 0, calc(100% - 6px) 0, 100% 6px,
-    100% calc(100% - 6px), calc(100% - 6px) 100%,
-    6px 100%, 0 calc(100% - 6px), 0 6px
-  );
-}
-
-.pixel-notch-sm {
-  clip-path: polygon(
-    4px 0, calc(100% - 4px) 0, 100% 4px,
-    100% calc(100% - 4px), calc(100% - 4px) 100%,
-    4px 100%, 0 calc(100% - 4px), 0 4px
-  );
-}
-
-.pixel-notch-frame {
-  background-color: var(--pixel-ink);
-  padding: 1px;
-  filter: none;
-}
-
-.pixel-notch-frame > .pixel-notch,
-.pixel-notch-frame > .pixel-notch-sm {
-  height: 100%;
-}
-
-/* Bayer-style dither for section backdrops */
-.pixel-dither {
-  background-image:
-    linear-gradient(45deg, rgba(17, 17, 17, 0.04) 25%, transparent 25%, transparent 75%, rgba(17, 17, 17, 0.04) 75%),
-    linear-gradient(45deg, rgba(17, 17, 17, 0.04) 25%, transparent 25%, transparent 75%, rgba(17, 17, 17, 0.04) 75%);
-  background-size: 4px 4px;
-  background-position: 0 0, 2px 2px;
-}
-
-/* Panel dialog (legacy class name kept; visual is now a quiet 1px frame) */
-.rpg-dialog {
-  background: #ffffff;
-  border: 1px solid #e4e4e4;
-  box-shadow: 0 1px 3px rgba(17, 17, 17, 0.08);
 }
 
 ::selection {
@@ -149,13 +59,4 @@ body {
     font-size: 13px;
     line-height: 1.45;
   }
-
-  .text-xs { font-size: 10px !important; }
-  .text-sm { font-size: 11px !important; }
-  .text-base { font-size: 13px !important; }
-  .text-lg { font-size: 14px !important; }
-  .text-xl { font-size: 16px !important; }
-  .text-2xl { font-size: 20px !important; }
-  .text-3xl { font-size: 24px !important; }
-  .text-4xl { font-size: 28px !important; }
 }

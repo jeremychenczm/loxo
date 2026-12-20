@@ -155,16 +155,3 @@ export const CLIENT_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
   done: [],
   cancelled: [],
 };
-
-export const STATUS_META: Record<
-  TaskStatus,
-  { label: string; swatch: string; text: string }
-> = {
-  backlog: { label: 'Backlog', swatch: 'bg-pixel-gray', text: 'text-pixel-gray' },
-  todo: { label: 'Todo', swatch: 'bg-pixel-steel', text: 'text-pixel-steel' },
-  in_progress: { label: 'In Progress', swatch: 'bg-pixel-yellow', text: 'text-pixel-orange' },
-  in_review: { label: 'In Review', swatch: 'bg-pixel-plum', text: 'text-pixel-plum' },
-  blocked: { label: 'Blocked', swatch: 'bg-pixel-red', text: 'text-pixel-red' },
-  done: { label: 'Done', swatch: 'bg-pixel-green', text: 'text-pixel-green' },
-  cancelled: { label: 'Cancelled', swatch: 'bg-pixel-gray', text: 'text-pixel-gray' },
-};
