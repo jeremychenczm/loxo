@@ -12,6 +12,18 @@ import { handleMcpRequest } from '../modules/control-plane/mcp-server';
 import { providersRouter } from '../modules/providers/providers.routes';
 import { HttpError } from './errors';
 
+/** Routers by mount path; the access policy has a rule for every route they serve. */
+export const API_MOUNTS: ReadonlyArray<readonly [string, express.Router]> = [
+  ['/auth', authRouter],
+  ['/api/providers', providersRouter],
+  ['/api/agents', agentsRouter],
+  ['/api/crews', crewsRouter],
+  ['/api/repositories', repositoriesRouter],
+  ['/api/tasks', tasksRouter],
+  ['/api/runs', runsRouter],
+  ['/api/human-requests', humanRequestsRouter],
+];
+
 export function createApp(): express.Express {
   const app = express();
 
@@ -33,14 +45,7 @@ export function createApp(): express.Express {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  app.use('/auth', authRouter);
-  app.use('/api/providers', providersRouter);
-  app.use('/api/agents', agentsRouter);
-  app.use('/api/crews', crewsRouter);
-  app.use('/api/repositories', repositoriesRouter);
-  app.use('/api/tasks', tasksRouter);
-  app.use('/api/runs', runsRouter);
-  app.use('/api/human-requests', humanRequestsRouter);
+  for (const [path, router] of API_MOUNTS) app.use(path, router);
 
   // Agent control plane; authenticated by per-run tokens, not user JWTs.
   app
