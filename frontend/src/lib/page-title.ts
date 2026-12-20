@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 
 export const PRODUCT_NAME = 'Loxo';
 
-/** The browser tab title for a page: its own name first, then the product. */
+/** The browser tab title for a page: the product first, then the page's own name. */
 export function pageTitle(title?: string | null): string {
   const own = title?.trim();
-  return own ? `${own} · ${PRODUCT_NAME}` : PRODUCT_NAME;
+  return own ? `${PRODUCT_NAME} · ${own}` : PRODUCT_NAME;
 }
 
 /**

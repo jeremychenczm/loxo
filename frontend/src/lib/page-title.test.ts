@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { pageTitle } from './page-title';
 
 describe('pageTitle', () => {
-  it('puts the page name before the product', () => {
-    expect(pageTitle('People and agents')).toBe('People and agents · Loxo');
+  it('puts the product before the page name', () => {
+    expect(pageTitle('People and agents')).toBe('Loxo · People and agents');
   });
 
   it('falls back to the product name for a page without one', () => {
@@ -13,6 +13,6 @@ describe('pageTitle', () => {
   });
 
   it('trims a name taken from user text', () => {
-    expect(pageTitle('  Add dark mode \n')).toBe('Add dark mode · Loxo');
+    expect(pageTitle('  Add dark mode \n')).toBe('Loxo · Add dark mode');
   });
 });
