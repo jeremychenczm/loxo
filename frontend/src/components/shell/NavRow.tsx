@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { cx } from '@/lib/cx';
 import { CountBadge } from '@/components/ui/Chip';
 
-const ROW = 'flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-ui text-fg transition-colors';
+const ROW = 'flex h-8 items-center gap-2.5 rounded-lg px-2 text-ui text-fg transition-colors';
 
 /** One sidebar entry: leading icon or avatar, label, optional count. */
 export function NavRow({
@@ -29,7 +29,7 @@ export function NavRow({
   const body = (
     <>
       {icon && (
-        <span aria-hidden className="flex w-[18px] shrink-0 justify-center text-fg-2">
+        <span aria-hidden className="flex w-4 shrink-0 justify-center text-fg-2">
           {icon}
         </span>
       )}
@@ -56,8 +56,4 @@ export function NavRow({
     );
   }
   return <div className={className}>{body}</div>;
-}
-
-export function SectionLabel({ children }: { children: ReactNode }) {
-  return <p className="mt-2.5 flex h-[30px] items-center px-2.5 text-[12.5px] font-medium text-fg-3">{children}</p>;
 }

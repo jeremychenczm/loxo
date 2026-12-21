@@ -3,13 +3,12 @@
 import Link from 'next/link';
 import { Suspense, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
-import { CircleCheck, Folder, Menu, PanelLeft, Plus, Settings, Users, X, type LucideIcon } from 'lucide-react';
-import { AvatarRosterProvider, TeamBadge } from '@/components/ui/Avatar';
+import { CircleCheck, Folder, Inbox, Menu, PanelLeft, Plus, Settings, SquarePen, Users, X, type LucideIcon } from 'lucide-react';
+import { AvatarRosterProvider } from '@/components/ui/Avatar';
 import { IconButton } from '@/components/ui/Button';
 import { Logo } from '@/components/ui/Logo';
 import { cx } from '@/lib/cx';
 import { sectionOf, type AppSection } from '@/lib/nav';
-import { useAuthStore } from '@/store/auth';
 import { ShellDataProvider, useShellData } from './ShellData';
 import { Sidebar } from './Sidebar';
 
@@ -21,32 +20,36 @@ const SECTIONS: Array<{ key: AppSection; label: string; href: string; icon: Luci
   { key: 'repos', label: 'Repos', href: '/repositories', icon: Folder },
 ];
 
-function RailLink({
+function StripLink({
   href,
   label,
   icon: Icon,
   active,
   badge = 0,
+  className,
 }: {
   href: string;
   label: string;
   icon: LucideIcon;
   active: boolean;
   badge?: number;
+  className?: string;
 }) {
   return (
     <Link
       href={href}
+      aria-label={label}
+      title={label}
       aria-current={active ? 'page' : undefined}
       className={cx(
-        'relative flex h-[52px] w-[52px] flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium transition-colors',
-        active ? 'bg-accent-soft text-accent-ink' : 'text-fg-2 hover:bg-sel/70 hover:text-fg'
+        'relative grid h-9 w-9 place-items-center rounded-lg transition-colors',
+        active ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-black/[0.045] hover:text-fg',
+        className
       )}
     >
-      <Icon size={19} strokeWidth={1.75} />
-      {label}
+      <Icon size={17} strokeWidth={1.75} />
       {badge > 0 && (
-        <span className="absolute right-1.5 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white shadow-[0_0_0_2px_#F9F9F9]">
+        <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white shadow-[0_0_0_2px_#F9F9F9]">
           {badge}
         </span>
       )}
@@ -54,38 +57,34 @@ function RailLink({
   );
 }
 
-function Rail({ section, sidebarOpen, onExpand }: { section: AppSection; sidebarOpen: boolean; onExpand: () => void }) {
-  const user = useAuthStore((s) => s.user);
+/** What stays of the sidebar while it is collapsed: the main pages as icons. */
+function CollapsedSidebar({ onExpand }: { onExpand: () => void }) {
+  const pathname = usePathname();
   const { openRequests } = useShellData();
   return (
-    <nav aria-label="App" className="flex w-16 shrink-0 flex-col items-center gap-1 py-3">
-      <Link href="/tasks" aria-label="Home">
-        <TeamBadge name={user?.username ?? 'Loxo'} />
-      </Link>
-      {!sidebarOpen && (
-        <IconButton label="Expand sidebar" className="mt-2.5 h-9 w-9" onClick={onExpand}>
-          <PanelLeft size={18} />
-        </IconButton>
-      )}
-      <Link
-        href="/tasks/new"
-        aria-label="New task"
-        title="New task"
-        className={cx(
-          'grid h-9 w-9 place-items-center rounded-[10px] text-fg-2 transition-colors hover:bg-sel/70 hover:text-fg',
-          sidebarOpen && 'mt-2.5'
-        )}
-      >
-        <Plus size={18} />
-      </Link>
-      <div className="mt-2 flex flex-col gap-1">
-        {SECTIONS.map(({ key, ...item }) => (
-          <RailLink key={key} {...item} active={section === key} badge={key === 'tasks' ? openRequests.length : 0} />
-        ))}
+    <nav aria-label="Main" className="flex w-[52px] shrink-0 flex-col items-center gap-1 pb-2.5 pt-[9px]">
+      <IconButton label="Expand sidebar" onClick={onExpand}>
+        <PanelLeft size={18} />
+      </IconButton>
+      <div className="mt-2 flex flex-col items-center gap-1">
+        <StripLink href="/tasks/new" label="New task" icon={SquarePen} active={pathname === '/tasks/new'} />
+        <StripLink
+          href="/inbox"
+          label="Needs you"
+          icon={Inbox}
+          active={pathname === '/inbox'}
+          badge={openRequests.length}
+        />
+        <StripLink href="/tasks" label="All tasks" icon={CircleCheck} active={pathname === '/tasks'} />
+        <StripLink href="/agents" label="Agents" icon={Users} active={pathname.startsWith('/agents')} />
       </div>
-      <div className="mt-auto">
-        <RailLink href="/settings/providers" label="Settings" icon={Settings} active={section === 'settings'} />
-      </div>
+      <StripLink
+        href="/settings/providers"
+        label="Settings"
+        icon={Settings}
+        active={sectionOf(pathname) === 'settings'}
+        className="mt-auto"
+      />
     </nav>
   );
 }
@@ -153,8 +152,7 @@ function Frame({ children }: { children: ReactNode }) {
     <AvatarRosterProvider agents={agents}>
       <div className="flex h-dvh overflow-hidden bg-white">
         <div className="hidden shrink-0 border-r border-line bg-side md:flex">
-          <Rail section={section} sidebarOpen={sidebarOpen} onExpand={() => toggleSidebar(true)} />
-          {sidebarOpen && sidebar(() => toggleSidebar(false))}
+          {sidebarOpen ? sidebar(() => toggleSidebar(false)) : <CollapsedSidebar onExpand={() => toggleSidebar(true)} />}
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -196,7 +194,7 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-/** Signed-in layout: rail, context sidebar and the page. */
+/** Signed-in layout: sidebar and the page. */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <ShellDataProvider>
