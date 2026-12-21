@@ -139,6 +139,7 @@ function CloneForm({
               setName(e.target.value);
               setNameEdited(true);
             }}
+            placeholder={address.ok ? address.name : undefined}
             maxLength={120}
             autoComplete="off"
           />
@@ -286,7 +287,7 @@ export function NewRepositoryPage() {
 
   const created = (repository: Repository, ownerEmail: string | null = null) => {
     void refresh();
-    // The response carries the viewer's role only when they belong to the new repository.
+    // No role means the viewer is not a member, e.g. an operator who named someone else as owner.
     if (repository.role) router.push(`/repositories/${repository.id}`);
     else setHandedOver({ name: repository.name, ownerEmail: ownerEmail ?? 'The owner' });
   };
