@@ -6,7 +6,7 @@ import { repositories, repositoryMembers, type Repository, type RepositoryCheck 
 import { badRequest, conflict, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
-import { memberRepositoryIds } from '../access/access.service';
+import { memberRepositoryIds, noteMembershipChanged } from '../access/access.service';
 import {
   findRepository,
   hasActiveWorkspaces,
@@ -207,4 +207,6 @@ export async function deleteRepository(userId: string, repositoryId: string): Pr
   await db
     .delete(repositories)
     .where(and(eq(repositories.id, repository.id), eq(repositories.userId, userId)));
+  // Its tasks fall back to the owner alone; live subscribers lose them.
+  noteMembershipChanged();
 }

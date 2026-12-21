@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { verifyToken } from '../modules/auth/tokens';
-import { handleTaskFrame, releaseTaskSubscriptions } from './task-channel';
+import { handleClientFrame, releaseTaskSubscriptions } from './task-channel';
 
 export interface WsGateway {
   wss: WebSocketServer;
@@ -57,13 +57,15 @@ export function attachWsGateway(server: Server): WsGateway {
         ws.send(JSON.stringify({ type: 'error', payload: { code: 'invalid_frame' } }));
         return;
       }
+      if (typeof message.type !== 'string') {
+        ws.send(JSON.stringify({ type: 'error', payload: { code: 'invalid_frame' } }));
+        return;
+      }
       if (message.type === 'ping') {
         ws.send(JSON.stringify({ type: 'pong' }));
         return;
       }
-      if (typeof message.type === 'string' && message.type.startsWith('task.')) {
-        void handleTaskFrame(ws, ws.userId!, { type: message.type, payload: message.payload });
-      }
+      void handleClientFrame(ws, ws.userId!, { type: message.type, payload: message.payload });
     });
     ws.on('close', () => releaseTaskSubscriptions(ws));
   });

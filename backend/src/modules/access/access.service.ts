@@ -51,6 +51,21 @@ function meets(requirement: Requirement, standing: Standing, actorId: string): b
   return standing.agentOwnerId !== undefined && standing.agentOwnerId === actorId;
 }
 
+let membershipVersion = 0;
+
+/**
+ * Bumped after anything that can take a person out of a repository: removing
+ * a member, deleting the repository. Cached view checks on this instance
+ * start over; other instances notice when their cache entries expire.
+ */
+export function noteMembershipChanged(): void {
+  membershipVersion += 1;
+}
+
+export function currentMembershipVersion(): number {
+  return membershipVersion;
+}
+
 export async function memberRole(actorId: string, repositoryId: string, ex: Executor = db): Promise<RepositoryRole | null> {
   const [row] = await ex
     .select({ role: repositoryMembers.role })
@@ -215,7 +230,7 @@ export async function authorizeFrame(
   ex: Executor = db
 ): Promise<void> {
   const rule = Object.hasOwn(FRAME_RULES, frame.type) ? FRAME_RULES[frame.type] : undefined;
-  if (!rule) throw forbidden(`Unknown frame: ${frame.type}`);
+  if (!rule) throw new HttpError(403, 'unknown_frame', `Unknown frame: ${frame.type}`);
   if (rule === 'any') return;
   if (!frame.taskId) throw badRequest('invalid_frame', 'taskId is required');
   await authorizeTask(actorId, frame.taskId, rule.task, ex);
