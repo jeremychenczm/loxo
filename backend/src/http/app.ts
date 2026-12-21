@@ -7,6 +7,8 @@ import { crewsRouter } from '../modules/crews/crews.routes';
 import { humanRequestsRouter } from '../modules/human-requests/human-requests.routes';
 import { tasksRouter } from '../modules/tasks/tasks.routes';
 import { repositoriesRouter } from '../modules/repositories/repositories.routes';
+import { membershipRouter } from '../modules/repositories/membership.routes';
+import { inviteLinksRouter } from '../modules/repositories/invites.routes';
 import { runsRouter } from '../modules/runs/runs.routes';
 import { handleMcpRequest } from '../modules/control-plane/mcp-server';
 import { providersRouter } from '../modules/providers/providers.routes';
@@ -19,6 +21,8 @@ export const API_MOUNTS: ReadonlyArray<readonly [string, express.Router]> = [
   ['/api/agents', agentsRouter],
   ['/api/crews', crewsRouter],
   ['/api/repositories', repositoriesRouter],
+  ['/api/repositories', membershipRouter],
+  ['/api/invites', inviteLinksRouter],
   ['/api/tasks', tasksRouter],
   ['/api/runs', runsRouter],
   ['/api/human-requests', humanRequestsRouter],

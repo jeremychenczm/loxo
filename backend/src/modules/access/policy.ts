@@ -93,6 +93,11 @@ export type RouteRule =
   /** The signed-in person's own account and personal resources: agents, providers, crews. */
   | { access: 'self' }
   /**
+   * Joining through an invite link: any signed-in account. The token in the
+   * path is the capability; the handler checks it is still valid.
+   */
+  | { access: 'invite_link' }
+  /**
    * Creating a repository: the server operator, or any signed-in account when
    * LOXO_REPOSITORY_CREATORS=all.
    */
@@ -200,6 +205,18 @@ export const ROUTE_RULES: Readonly<Record<string, RouteRule>> = {
 
   'GET /api/human-requests': { access: 'listing' },
   'POST /api/human-requests/:id/answer': { access: 'request' },
+
+  // Members and invites; the role limits on top of manage_members live in the members service.
+  'GET /api/repositories/:id/members': { access: 'repository', action: 'view' },
+  'PATCH /api/repositories/:id/members/:userId': { access: 'repository', action: 'manage_members' },
+  'DELETE /api/repositories/:id/members/:userId': { access: 'repository', action: 'manage_members' },
+  'POST /api/repositories/:id/leave': { access: 'repository', action: 'view' },
+  'GET /api/repositories/:id/invites': { access: 'repository', action: 'manage_members' },
+  'POST /api/repositories/:id/invites': { access: 'repository', action: 'manage_members' },
+  'DELETE /api/repositories/:id/invites/:inviteId': { access: 'repository', action: 'manage_members' },
+  // Opened from the link before signing in; the token is the capability.
+  'GET /api/invites/:token': { access: 'public' },
+  'POST /api/invites/:token/accept': { access: 'invite_link' },
 };
 
 /** The actions a repository or task route needs for this request body: its own, plus any a field or value calls for. */

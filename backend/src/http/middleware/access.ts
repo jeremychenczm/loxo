@@ -33,6 +33,10 @@ export interface GuardedRequest extends AuthedRequest {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export function isUuid(value: string): boolean {
+  return UUID.test(value);
+}
+
 /** The access policy key of the matched route: method and full path pattern. */
 export function routeKey(req: Request): string {
   const method = req.method === 'HEAD' ? 'GET' : req.method;
@@ -85,6 +89,7 @@ async function resolveAccess(rule: RouteRule, actorId: string, req: Request): Pr
   switch (rule.access) {
     case 'self':
     case 'listing':
+    case 'invite_link':
       return personal;
     case 'repository_create':
       if (config.repositoryCreators() === 'all' || (await isOperator(actorId))) return personal;

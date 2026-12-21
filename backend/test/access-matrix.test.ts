@@ -23,7 +23,7 @@ import {
   authorizeTask,
   authorizeTool,
 } from '../src/modules/access/access.service';
-import { ROUTE_RULES, type RepositoryAction } from '../src/modules/access/policy';
+import { actionsForRoute, ROUTE_RULES, type RepositoryAction } from '../src/modules/access/policy';
 import { CONTROL_PLANE_TOOLS } from '../src/modules/control-plane/names';
 
 /**
@@ -313,6 +313,48 @@ describe('websocket frames', () => {
     expect(await outcome(() => authorizeFrame(id.outsider, { type: 'task.unsubscribe', taskId: writersTask }))).toBe('allow');
     expect(await outcome(() => authorizeFrame(id.owner, { type: 'task.delete', taskId: writersTask }))).toBe('deny');
   });
+});
+
+/**
+ * Member and invite routes: who gets past the guard, per the plan's role
+ * table. The finer limits (role caps, the owner, oneself) are
+ * covered over HTTP in team-members and team-invites.
+ */
+const MEMBERSHIP_ROUTES: Record<string, Who[] | 'public' | 'signed_in'> = {
+  'GET /api/repositories/:id/members': AT_LEAST.read!,
+  'PATCH /api/repositories/:id/members/:userId': AT_LEAST.admin!,
+  'DELETE /api/repositories/:id/members/:userId': AT_LEAST.admin!,
+  'POST /api/repositories/:id/leave': AT_LEAST.read!,
+  'GET /api/repositories/:id/invites': AT_LEAST.admin!,
+  'POST /api/repositories/:id/invites': AT_LEAST.admin!,
+  'DELETE /api/repositories/:id/invites/:inviteId': AT_LEAST.admin!,
+  'GET /api/invites/:token': 'public',
+  'POST /api/invites/:token/accept': 'signed_in',
+};
+
+describe('member and invite routes', () => {
+  for (const [route, allowed] of Object.entries(MEMBERSHIP_ROUTES)) {
+    it(`${route}: ${Array.isArray(allowed) ? allowed.join(', ') : allowed}`, async () => {
+      const rule = ROUTE_RULES[route];
+      if (allowed === 'public') {
+        expect(rule).toEqual({ access: 'public' });
+        return;
+      }
+      if (allowed === 'signed_in') {
+        expect(rule).toEqual({ access: 'invite_link' });
+        return;
+      }
+      expect(rule?.access).toBe('repository');
+      for (const who of PEOPLE) {
+        const got = await outcome(async () => {
+          for (const action of actionsForRoute(rule!, { role: 'read' })) {
+            await authorizeRepository(id[who], repositoryId, action);
+          }
+        });
+        expect({ who, got }).toEqual({ who, got: expected(allowed)[who] });
+      }
+    });
+  }
 });
 
 describe('route registry', () => {
