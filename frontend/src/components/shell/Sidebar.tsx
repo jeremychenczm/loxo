@@ -2,37 +2,19 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import {
-  ChevronDown,
-  ChevronRight,
-  CircleCheck,
-  Ellipsis,
-  Folder,
-  Inbox,
-  LogOut,
-  PanelLeft,
-  Plus,
-  Search,
-  Settings,
-  SquarePen,
-  Users,
-  X,
-} from 'lucide-react';
-import { AgentAvatar, PersonAvatar } from '@/components/ui/Avatar';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { ChevronDown, ChevronRight, Ellipsis, Folder, PanelLeft, Plus, Search, SquarePen, X } from 'lucide-react';
+import { AgentAvatar } from '@/components/ui/Avatar';
 import { IconButton } from '@/components/ui/Button';
-import { Logo } from '@/components/ui/Logo';
 import { StatusIcon } from '@/components/ui/StatusIcon';
 import { RUNTIME_LABELS, type Agent } from '@/lib/agents';
 import { glyphOf, noteOf, type NoteTone } from '@/lib/board';
 import { cx } from '@/lib/cx';
 import type { HumanRequestKind } from '@/lib/human-requests';
-import { boardFilterOf, boardHref, newTaskHref, sectionOf } from '@/lib/nav';
+import { boardFilterOf, boardHref, newTaskHref } from '@/lib/nav';
 import { crewOf, groupTasksByRepository, taskIdOf, type TaskGroup } from '@/lib/sidebar-tree';
 import type { Task } from '@/lib/tasks';
 import { shortAge } from '@/lib/time';
-import { useAuthStore } from '@/store/auth';
-import { NavRow } from './NavRow';
 import { useShellData } from './ShellData';
 
 const REPOSITORIES_OPEN_KEY = 'loxo.sidebarRepositoriesOpen';
@@ -77,7 +59,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
   }, []);
 
   return (
-    <label className="mx-2.5 mb-2 flex h-8 shrink-0 items-center gap-2 rounded-lg bg-black/[0.045] pl-2.5 pr-1.5 text-fg-3 transition-colors focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E3E3E3]">
+    <label className="mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-black/[0.045] pl-2.5 pr-1.5 text-fg-3 transition-colors focus-within:bg-white focus-within:shadow-[0_0_0_1px_#E3E3E3]">
       <Search size={15} aria-hidden />
       <input
         ref={input}
@@ -272,7 +254,7 @@ function RepositoryTree({ query }: { query: string }) {
 
   return (
     <>
-      <div className="mt-3.5 flex h-[30px] shrink-0 items-center pl-4 pr-2">
+      <div className="mt-1 flex h-[30px] shrink-0 items-center pl-4 pr-2">
         <Link
           href="/repositories"
           className={cx(
@@ -322,114 +304,42 @@ function RepositoryTree({ query }: { query: string }) {
   );
 }
 
-function AccountBar() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const { user, logout } = useAuthStore();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
-
-  if (!user) return null;
-  const onSettings = sectionOf(pathname) === 'settings';
-  return (
-    <div ref={ref} className="relative flex h-[52px] shrink-0 items-center gap-1 border-t border-line pl-1.5 pr-2">
-      {open && (
-        <div role="menu" className="absolute bottom-full left-1.5 right-2 mb-1 rounded-xl bg-white p-1 shadow-pop">
-          <p className="truncate px-2.5 py-2 text-meta text-fg-3">{user.email}</p>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              logout();
-              router.replace('/login');
-            }}
-            className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-ui text-fg hover:bg-side"
-          >
-            <LogOut size={16} className="text-fg-2" /> Sign out
-          </button>
-        </div>
-      )}
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors hover:bg-black/[0.035]"
-      >
-        <PersonAvatar name={user.username} size={26} />
-        <span className="truncate text-[13.5px] font-medium">{user.username}</span>
-      </button>
-      <Link
-        href="/settings/providers"
-        aria-label="Settings"
-        title="Settings"
-        aria-current={onSettings ? 'page' : undefined}
-        className={cx(
-          'grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors',
-          onSettings ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-black/[0.045] hover:text-fg'
-        )}
-      >
-        <Settings size={17} />
-      </Link>
-    </div>
-  );
-}
-
-/** The app's navigation: main pages above, repositories and their tasks below. */
-export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
+/**
+ * Search and the repository tree beside the rail. Pass `onCollapse` on desktop
+ * or `onClose` inside the mobile drawer; either puts its button in the header.
+ */
+export function Sidebar({ onCollapse, onClose }: { onCollapse?: () => void; onClose?: () => void }) {
   const pathname = usePathname();
   const filter = boardFilterOf(useSearchParams());
-  const { tasks, agents, openRequests } = useShellData();
   const [query, setQuery] = useState('');
   return (
-    <div className="flex h-full w-[280px] flex-col">
-      <div className="flex h-[50px] shrink-0 items-center justify-between pl-4 pr-2">
-        <Link href="/tasks" aria-label="Home">
-          <Logo size={20} wordmark />
+    <div className="flex h-full w-[264px] flex-col">
+      <div className="flex h-[50px] shrink-0 items-center gap-0.5 pl-2.5 pr-1.5">
+        <SearchField value={query} onChange={setQuery} />
+        <Link
+          href={newTaskHref(filter.repo)}
+          aria-label="New task"
+          title="New task"
+          aria-current={pathname === '/tasks/new' ? 'page' : undefined}
+          className={cx(
+            'grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors',
+            pathname === '/tasks/new' ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-black/[0.045] hover:text-fg'
+          )}
+        >
+          <SquarePen size={17} />
         </Link>
         {onCollapse && (
           <IconButton label="Collapse sidebar" onClick={onCollapse}>
             <PanelLeft size={18} />
           </IconButton>
         )}
+        {onClose && (
+          <IconButton label="Close menu" onClick={onClose}>
+            <X size={18} />
+          </IconButton>
+        )}
       </div>
-      <SearchField value={query} onChange={setQuery} />
-      <nav aria-label="Main" className="flex shrink-0 flex-col gap-px px-2">
-        <NavRow href="/tasks/new" icon={<SquarePen size={16} />} label="New task" active={pathname === '/tasks/new'} />
-        <NavRow
-          href="/inbox"
-          icon={<Inbox size={16} />}
-          label="Needs you"
-          count={openRequests.length}
-          hot
-          active={pathname === '/inbox'}
-        />
-        <NavRow
-          href={boardHref()}
-          icon={<CircleCheck size={16} />}
-          label="All tasks"
-          count={tasks.length}
-          active={pathname === '/tasks' && !filter.repo}
-        />
-        <NavRow
-          href="/agents"
-          icon={<Users size={16} />}
-          label="Agents"
-          count={agents.length}
-          active={pathname.startsWith('/agents')}
-        />
-      </nav>
       <RepositoryTree query={query} />
-      <AccountBar />
     </div>
   );
 }
