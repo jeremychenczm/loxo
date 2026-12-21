@@ -219,7 +219,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const back = repository
     ? {
         href: boardHref({ repo: repository.id }),
-        label: `# ${repository.name}`,
+        label: repository.name,
       }
     : { href: '/tasks', label: 'All tasks' };
   const editable = !closed && (!isWorkshop || !started);

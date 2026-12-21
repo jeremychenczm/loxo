@@ -139,7 +139,7 @@ export function UiSamples() {
         <Section title="Composed">
           <div className="flex w-[260px] flex-col gap-1.5 rounded-xl border border-[#E8E8E8] bg-white px-3 pb-2.5 pt-[11px]">
             <span className="text-ui font-medium">Add sign-in with email</span>
-            <span className="text-[12.5px] text-fg-3"># recipe-app</span>
+            <span className="text-[12.5px] text-fg-3">recipe-app</span>
             <span className="flex items-center gap-1.5 text-[12.5px] text-fg-2">
               <Check size={13} /> 2 of 3 agents signed off
             </span>

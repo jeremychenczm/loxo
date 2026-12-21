@@ -116,11 +116,9 @@ function TasksBoardPage() {
       </button>
     ) : undefined;
 
-  const repositoryLabel =
-    repoFilter === 'none' ? 'No repository' : repoFilter ? `# ${repositoriesById.get(repoFilter)?.name ?? 'Repository'}` : null;
-  const title = repositoryLabel ?? 'All tasks';
   const repositoryName =
     repoFilter === 'none' ? 'No repository' : repoFilter ? (repositoriesById.get(repoFilter)?.name ?? null) : null;
+  const title = repositoryName ?? (repoFilter ? 'Repository' : 'All tasks');
   usePageTitle(repositoryName ?? (repoFilter ? null : 'All tasks'));
   const problem = error || (tasksError ? `Couldn't load tasks: ${tasksError}` : '');
 

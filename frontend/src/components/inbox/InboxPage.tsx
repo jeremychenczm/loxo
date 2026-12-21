@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
-import { Hash } from 'lucide-react';
+import { Folder } from 'lucide-react';
 import { useShellData } from '@/components/shell/ShellData';
 import { RequestCard, type NameOf } from '@/components/task-page/RequestCard';
 import { ErrorNote, errorText } from '@/components/ui/Settings';
@@ -84,7 +84,7 @@ export function InboxPage() {
                     </Link>
                     {repository && (
                       <span className="hidden shrink-0 items-center gap-0.5 text-small text-fg-3 sm:flex">
-                        <Hash size={13} />
+                        <Folder size={13} />
                         {repository}
                       </span>
                     )}

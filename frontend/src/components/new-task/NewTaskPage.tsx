@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Check, ChevronDown, Hash } from 'lucide-react';
+import { Check, ChevronDown, Folder } from 'lucide-react';
 import { useShellData } from '@/components/shell/ShellData';
 import { AgentAvatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
@@ -340,7 +340,7 @@ export function NewTaskPage() {
                 <div className="flex min-w-0 flex-wrap gap-2">
                   <SelectPill
                     ariaLabel="Repository"
-                    icon={<Hash size={13} className="shrink-0 text-fg-3" />}
+                    icon={<Folder size={13} className="shrink-0 text-fg-3" />}
                     label={repository ? repository.name : <span className="text-fg-2">No repository</span>}
                     value={repository?.id ?? ''}
                     onChange={setRepositoryId}
