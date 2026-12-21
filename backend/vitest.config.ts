@@ -2,6 +2,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
+// Separate checkouts running the suite at the same time each set their own database name.
+const testDatabase = process.env.LOXO_TEST_DATABASE ?? 'swarmdev_test';
+
 export default defineConfig({
   test: {
     environment: 'node',
@@ -10,7 +13,7 @@ export default defineConfig({
     env: {
       JWT_SECRET: 'test-jwt-secret',
       SECRETS_KEY: 'oGkxLXhSTGGdzenXWYyLW9leHnJHUzlXY1YyY3ZJdEU=',
-      DATABASE_URL: 'postgres://postgres:postgres@localhost:5434/swarmdev_test',
+      DATABASE_URL: `postgres://postgres:postgres@localhost:5434/${testDatabase}`,
       // The run-level tests drive single runs on tasks outside a workshop.
       LOXO_LEGACY_TASKS: 'on',
       // Suites register fixture directories as any account; operator-only creation is covered in operator.test.ts.

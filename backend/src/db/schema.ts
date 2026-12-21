@@ -187,15 +187,24 @@ export const repositories = pgTable(
     activeMergeLeaseExpiresAt: timestamp('active_merge_lease_expires_at', { withTimezone: true }),
     /** Lowest role that may approve and merge; the owner always may. */
     mergeMinRole: text('merge_min_role').$type<MergeMinRole>().notNull().default('maintain'),
+    /** `directory`: an existing checkout registered in place; `github`: cloned into platform storage. */
+    source: text('source').$type<RepositorySourceKind>().notNull().default('directory'),
+    /** The https remote it was cloned from, without credentials. */
+    remoteUrl: text('remote_url'),
+    /** AES-256-GCM envelope of the access token for a private remote; never returned by the API. */
+    remoteTokenEncrypted: text('remote_token_encrypted'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex('repositories_user_root').on(t.userId, t.rootPath),
     check('repositories_merge_min_role', sql`${t.mergeMinRole} IN ('write', 'maintain', 'admin')`),
+    check('repositories_source', sql`${t.source} IN ('directory', 'github')`),
+    check('repositories_github_remote', sql`${t.source} <> 'github' OR ${t.remoteUrl} IS NOT NULL`),
   ]
 );
 
+export type RepositorySourceKind = 'directory' | 'github';
 export type Repository = typeof repositories.$inferSelect;
 
 /** Ordered from least to most access; each role includes everything below it. */
@@ -231,6 +240,36 @@ export const repositoryMembers = pgTable(
 );
 
 export type RepositoryMember = typeof repositoryMembers.$inferSelect;
+
+export type InvitableRole = Exclude<RepositoryRole, 'owner'>;
+
+/**
+ * A link that adds whoever opens it to a repository with a fixed role, until
+ * it expires or is revoked. The link carries the token; only its hash is kept.
+ */
+export const repositoryInvites = pgTable(
+  'repository_invites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    repositoryId: uuid('repository_id')
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    role: text('role').$type<InvitableRole>().notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('repository_invites_repository').on(t.repositoryId),
+    check('repository_invites_role', sql`${t.role} IN ('read', 'write', 'maintain', 'admin')`),
+  ]
+);
+
+export type RepositoryInvite = typeof repositoryInvites.$inferSelect;
 
 export type TaskStatus =
   | 'backlog'
