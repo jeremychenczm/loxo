@@ -1,20 +1,35 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Field';
-import { Logo } from '@/components/ui/Logo';
-import { ApiError, login, register } from '@/lib/api';
+import { login, register } from '@/lib/api';
+import { afterAuthPath, inviteTokenFromPath, signInHref, signUpHref } from '@/lib/auth-links';
+import { errorMessage, isDeadInvite } from '@/lib/error-copy';
+import { fetchInvitePreview, invitePath, type InvitePreview } from '@/lib/members';
 import { usePageTitle } from '@/lib/page-title';
+import { useServerInfo } from '@/lib/server';
 import { useAuthStore } from '@/store/auth';
+import { AuthAlert, AuthFooter, AuthFrame, AuthLink } from './AuthFrame';
 
-const HOME = '/tasks';
+const MIN_PASSWORD = 8;
 
+type InviteState =
+  | { status: 'none' }
+  | { status: 'loading' }
+  | { status: 'ok'; preview: InvitePreview }
+  /** The link cannot be used; the account is created without it. */
+  | { status: 'dead'; message: string }
+  /** The preview failed for another reason; the server still checks the token on sign-up. */
+  | { status: 'unknown' };
+
+/** Expects to render inside a Suspense boundary (it reads the query string). */
 export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const router = useRouter();
+  const params = useSearchParams();
   const { token, user, setSession } = useAuthStore();
+  const { info: server, failed: serverUnknown } = useServerInfo();
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -22,11 +37,30 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const [submitting, setSubmitting] = useState(false);
 
   const isRegister = mode === 'register';
+  const next = params.get('next');
+  const inviteToken = isRegister ? params.get('invite')?.trim() || null : inviteTokenFromPath(next);
+  const [invite, setInvite] = useState<InviteState>(inviteToken && isRegister ? { status: 'loading' } : { status: 'none' });
+  const joining = invite.status === 'ok' || invite.status === 'unknown' || invite.status === 'loading';
+  const destination = isRegister ? afterAuthPath({ invite: joining ? inviteToken : null, next }) : afterAuthPath({ next });
+
   usePageTitle(isRegister ? 'Create account' : 'Sign in');
 
   useEffect(() => {
-    if (token && user) router.replace(HOME);
-  }, [token, user, router]);
+    if (token && user) router.replace(destination);
+  }, [token, user, router, destination]);
+
+  useEffect(() => {
+    if (!isRegister || !inviteToken) return;
+    let current = true;
+    fetchInvitePreview(inviteToken).then(
+      (preview) => current && setInvite({ status: 'ok', preview }),
+      (err: unknown) =>
+        current && setInvite(isDeadInvite(err) ? { status: 'dead', message: errorMessage(err) } : { status: 'unknown' })
+    );
+    return () => {
+      current = false;
+    };
+  }, [isRegister, inviteToken]);
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -36,8 +70,8 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       setError('Fill in all fields first.');
       return;
     }
-    if (isRegister && password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (isRegister && password.length < MIN_PASSWORD) {
+      setError(`Password must be at least ${MIN_PASSWORD} characters.`);
       return;
     }
     if (isRegister && username.trim().length < 3) {
@@ -48,32 +82,64 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     setSubmitting(true);
     try {
       const result = isRegister
-        ? await register({ email: email.trim(), username: username.trim(), password })
+        ? await register({
+            email: email.trim(),
+            username: username.trim(),
+            password,
+            ...(joining && inviteToken ? { inviteToken } : {}),
+          })
         : await login({ email: email.trim(), password });
       setSession(result.token, result.user);
-      router.replace(HOME);
+      router.replace(destination);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Request failed. Try again.');
+      setError(errorMessage(err, 'Request failed. Try again.', isRegister ? {} : { unauthorized: 'Wrong email or password.' }));
     } finally {
       setSubmitting(false);
     }
   };
 
+  // A register form shows only once the server's sign-up rule is known, so a closed server never offers one.
+  const signupClosed = isRegister && server?.signup === 'invite' && !joining;
+  const waiting = isRegister && ((!server && !serverUnknown) || invite.status === 'loading');
+
+  if (signupClosed) {
+    const dead = invite.status === 'dead';
+    return (
+      <AuthFrame
+        title={dead ? 'This invite link cannot be used' : 'Sign-up needs an invite'}
+        subtitle={
+          dead
+            ? invite.message
+            : 'This server only accepts new accounts through an invite link. Ask a repository admin to send you one, then open it.'
+        }
+      >
+        <AuthFooter>
+          Already have an account? <AuthLink href={signInHref(next)}>Sign in</AuthLink>
+        </AuthFooter>
+      </AuthFrame>
+    );
+  }
+
+  const repositoryName = invite.status === 'ok' ? invite.preview.repository.name : null;
+  const subtitle = isRegister
+    ? repositoryName
+      ? `Create an account to join ${repositoryName}.`
+      : 'Set up a team of coding agents.'
+    : inviteToken
+      ? 'Sign in to accept your invite.'
+      : 'Sign in to check on your agents.';
+
   return (
-    <div className="flex min-h-dvh flex-col items-center bg-white px-5">
-      <Link href="/" aria-label="Loxo home" className="mt-10 md:mt-14">
-        <Logo size={34} />
-      </Link>
-
-      <div className="flex w-full max-w-[360px] flex-1 flex-col justify-center pb-24 pt-10">
-        <h1 className="text-center text-display font-semibold tracking-[-0.01em]">
-          {isRegister ? 'Create your account' : 'Welcome back'}
-        </h1>
-        <p className="mt-2 text-center text-ui text-fg-2">
-          {isRegister ? 'Set up a team of coding agents.' : 'Sign in to check on your agents.'}
-        </p>
-
+    <AuthFrame title={isRegister ? 'Create your account' : 'Welcome back'} subtitle={subtitle}>
+      {waiting ? (
+        <p className="mt-8 text-center text-small text-fg-3">Loading...</p>
+      ) : (
         <form onSubmit={onSubmit} noValidate className="mt-8 flex flex-col gap-4">
+          {invite.status === 'dead' && (
+            <p className="rounded-[10px] bg-side px-3 py-2.5 text-small text-fg-2">
+              {invite.message} You can still create an account.
+            </p>
+          )}
           <Field label="Email">
             <Input
               type="email"
@@ -95,7 +161,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
               />
             </Field>
           )}
-          <Field label="Password" hint={isRegister ? 'At least 6 characters.' : undefined}>
+          <Field label="Password" hint={isRegister ? `At least ${MIN_PASSWORD} characters.` : undefined}>
             <Input
               type="password"
               autoComplete={isRegister ? 'new-password' : 'current-password'}
@@ -105,24 +171,38 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
             />
           </Field>
 
-          {error && (
-            <p role="alert" className="rounded-[10px] bg-danger-soft px-3 py-2.5 text-small text-danger">
-              {error}
-            </p>
-          )}
+          {error && <AuthAlert>{error}</AuthAlert>}
 
           <Button type="submit" variant="primary" disabled={submitting} className="mt-1 h-11 w-full text-ui">
-            {submitting ? (isRegister ? 'Creating account...' : 'Signing in...') : isRegister ? 'Create account' : 'Sign in'}
+            {submitting
+              ? isRegister
+                ? 'Creating account...'
+                : 'Signing in...'
+              : isRegister
+                ? 'Create account'
+                : 'Sign in'}
           </Button>
         </form>
+      )}
 
-        <p className="mt-6 text-center text-small text-fg-2">
-          {isRegister ? 'Already have an account? ' : 'New to Loxo? '}
-          <Link href={isRegister ? '/login' : '/register'} className="font-medium text-accent-ink hover:underline">
-            {isRegister ? 'Sign in' : 'Create an account'}
-          </Link>
+      <AuthFooter>
+        {isRegister ? (
+          <>
+            Already have an account?{' '}
+            <AuthLink href={signInHref(joining && inviteToken ? invitePath(inviteToken) : next)}>Sign in</AuthLink>
+          </>
+        ) : (
+          <>
+            New to Loxo? <AuthLink href={signUpHref(inviteToken)}>Create an account</AuthLink>
+          </>
+        )}
+      </AuthFooter>
+      {!isRegister && server?.operatorExists === false && (
+        <p className="mt-2 text-center text-small text-fg-3">
+          First time running this server?{' '}
+          <AuthLink href="/setup">Set up this server</AuthLink>
         </p>
-      </div>
-    </div>
+      )}
+    </AuthFrame>
   );
 }
