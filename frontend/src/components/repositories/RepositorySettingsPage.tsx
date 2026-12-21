@@ -5,9 +5,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useShellData } from '@/components/shell/ShellData';
 import { Button } from '@/components/ui/Button';
+import { Tag } from '@/components/ui/Chip';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { CrumbHeader, ErrorNote, errorText, SavedNote, SettingsSection } from '@/components/ui/Settings';
 import { ApiError } from '@/lib/api';
+import { errorMessage } from '@/lib/error-copy';
+import { atLeast, canLeave, canManageMembers, ROLE_LABELS } from '@/lib/members';
 import { boardHref } from '@/lib/nav';
 import { usePageTitle } from '@/lib/page-title';
 import {
@@ -19,14 +22,18 @@ import {
   type RepositoryInspection,
   type RepositorySettings,
 } from '@/lib/repositories';
+import { useAuthStore } from '@/store/auth';
 import { ChecksEditor } from './ChecksEditor';
-import { RepositoryHealthLine, RepositoryTile } from './RepositoryParts';
+import { InvitesSection } from './InvitesSection';
+import { LeaveSection, MembersSection } from './MembersSection';
+import { RepositoryHealthLine, RepositoryOrigin, RepositoryTile } from './RepositoryParts';
 
 type Part = 'general' | 'setup' | 'checks' | 'remove';
 
 export function RepositorySettingsPage({ repositoryId }: { repositoryId: string }) {
   const router = useRouter();
   const { tasks, refresh } = useShellData();
+  const viewerId = useAuthStore((s) => s.user?.id);
   const [repository, setRepository] = useState<Repository | null>(null);
   const [missing, setMissing] = useState(false);
   const [inspection, setInspection] = useState<RepositoryInspection>();
@@ -68,7 +75,12 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
   if (!repository) return <p className="px-6 py-5 text-small text-fg-3">{error?.text || 'Loading...'}</p>;
 
   const taskCount = tasks.filter((t) => t.repositoryId === repository.id).length;
-  const generalChanged = name.trim() !== repository.name || branch.trim() !== repository.defaultBranch;
+  const role = repository.role;
+  const isAdmin = atLeast(role, 'admin');
+  const canChangeBranch = atLeast(role, 'maintain');
+  const nameChanged = name.trim() !== repository.name;
+  const branchChanged = branch.trim() !== repository.defaultBranch;
+  const generalChanged = nameChanged || branchChanged;
   const setupChanged = setup.trim() !== (repository.setupCommand ?? '');
 
   const save = async (part: Part, input: RepositorySettings): Promise<boolean> => {
@@ -82,7 +94,7 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
       if (part === 'general') void refresh();
       return true;
     } catch (err) {
-      setError({ part, text: errorText(err) });
+      setError({ part, text: errorMessage(err) });
       return false;
     } finally {
       setBusy(null);
@@ -92,7 +104,11 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
   const saveGeneral = (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || !branch.trim() || !generalChanged) return;
-    void save('general', { name: name.trim(), defaultBranch: branch.trim() });
+    // Each field has its own role requirement, so only what changed is sent.
+    void save('general', {
+      ...(nameChanged ? { name: name.trim() } : {}),
+      ...(branchChanged ? { defaultBranch: branch.trim() } : {}),
+    });
   };
 
   const saveSetup = (event: FormEvent) => {
@@ -100,8 +116,10 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
     if (setupChanged) void save('setup', { setupCommand: setup.trim() || null });
   };
 
+  const cloned = repository.source === 'github';
   const remove = async () => {
-    if (!window.confirm(`Remove ${repository.name} from Loxo? The folder and its git history stay on disk.`)) return;
+    const kept = cloned ? 'The repository on GitHub is not touched.' : 'The folder and its git history stay on disk.';
+    if (!window.confirm(`Remove ${repository.name} from Loxo? ${kept}`)) return;
     setBusy('remove');
     setError(null);
     try {
@@ -109,7 +127,7 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
       await refresh();
       router.push('/repositories');
     } catch (err) {
-      setError({ part: 'remove', text: errorText(err) });
+      setError({ part: 'remove', text: errorMessage(err) });
       setBusy(null);
     }
   };
@@ -130,8 +148,11 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
         <div className="flex items-start gap-4 pb-6">
           <RepositoryTile size={48} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[18px] font-semibold">{repository.name}</p>
-            <p className="break-all font-mono text-meta text-fg-3">{repository.rootPath}</p>
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="truncate text-[18px] font-semibold">{repository.name}</p>
+              {role && <Tag className="shrink-0">{role === 'owner' ? 'You own this' : `Your role: ${ROLE_LABELS[role]}`}</Tag>}
+            </div>
+            <RepositoryOrigin repository={repository} />
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
               <RepositoryHealthLine inspection={inspection} className="max-w-full" />
               <Link href={boardHref({ repo: repository.id })} className="text-small text-accent-ink hover:underline">
@@ -141,10 +162,26 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
           </div>
         </div>
 
-        <SettingsSection title="General">
+        <SettingsSection
+          title="General"
+          hint={
+            isAdmin
+              ? undefined
+              : canChangeBranch
+                ? 'Admins and the owner can rename the repository.'
+                : 'Maintainers and above can change the default branch; admins can rename the repository.'
+          }
+        >
           <form onSubmit={saveGeneral} className="flex flex-col gap-4">
             <Field label="Name">
-              <Input value={name} onChange={editing('general', setName)} maxLength={120} required autoComplete="off" />
+              <Input
+                value={name}
+                onChange={editing('general', setName)}
+                maxLength={120}
+                required
+                autoComplete="off"
+                disabled={!isAdmin}
+              />
             </Field>
             <Field
               label="Default branch"
@@ -158,10 +195,11 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
                 spellCheck={false}
                 autoComplete="off"
                 required
+                disabled={!canChangeBranch}
               />
             </Field>
             {errorFor('general')}
-            <div className="flex items-center gap-3">
+            <div className={canChangeBranch ? 'flex items-center gap-3' : 'hidden'}>
               <Button
                 type="submit"
                 variant="primary"
@@ -174,55 +212,70 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
           </form>
         </SettingsSection>
 
-        <SettingsSection
-          title="Setup command"
-          hint="Runs once in a fresh copy of each candidate, before its checks. Leave empty if the checks need no setup."
-        >
-          <form onSubmit={saveSetup} className="flex flex-col gap-4">
-            <Textarea
-              aria-label="Setup command"
-              value={setup}
-              onChange={editing('setup', setSetup)}
-              placeholder="npm ci"
-              rows={2}
-              maxLength={2000}
-              spellCheck={false}
-              className="font-mono"
-            />
-            {errorFor('setup')}
-            <div className="flex items-center gap-3">
-              <Button type="submit" variant="primary" disabled={!setupChanged || busy === 'setup'}>
-                {busy === 'setup' ? 'Saving...' : 'Save'}
+        <MembersSection repository={repository} viewerId={viewerId} />
+        {canManageMembers(role) && <InvitesSection repository={repository} />}
+
+        {isAdmin && (
+          <>
+            <SettingsSection
+              title="Setup command"
+              hint="Runs once in a fresh copy of each candidate, before its checks. Leave empty if the checks need no setup."
+            >
+              <form onSubmit={saveSetup} className="flex flex-col gap-4">
+                <Textarea
+                  aria-label="Setup command"
+                  value={setup}
+                  onChange={editing('setup', setSetup)}
+                  placeholder="npm ci"
+                  rows={2}
+                  maxLength={2000}
+                  spellCheck={false}
+                  className="font-mono"
+                />
+                {errorFor('setup')}
+                <div className="flex items-center gap-3">
+                  <Button type="submit" variant="primary" disabled={!setupChanged || busy === 'setup'}>
+                    {busy === 'setup' ? 'Saving...' : 'Save'}
+                  </Button>
+                  <SavedNote show={saved === 'setup' && !setupChanged} />
+                </div>
+              </form>
+            </SettingsSection>
+
+            <SettingsSection
+              title="Checks"
+              hint="Commands every candidate has to pass before sign-off. A failed check becomes a finding the crew fixes. Tasks under way keep the checks they started with."
+            >
+              <ChecksEditor
+                saved={repository.checks}
+                busy={busy === 'checks'}
+                justSaved={saved === 'checks'}
+                onSave={(checks) => save('checks', { checks })}
+              />
+              {errorFor('checks')}
+            </SettingsSection>
+          </>
+        )}
+
+        {canLeave(role) && <LeaveSection repository={repository} />}
+
+        {role === 'owner' && (
+          <SettingsSection
+            title="Remove repository"
+            hint={
+              cloned
+                ? 'Loxo forgets this repository. The repository on GitHub is not touched.'
+                : 'Loxo forgets this repository. The folder and its git history stay on disk.'
+            }
+          >
+            {errorFor('remove')}
+            <div>
+              <Button variant="danger" onClick={() => void remove()} disabled={busy === 'remove'}>
+                {busy === 'remove' ? 'Removing...' : 'Remove repository'}
               </Button>
-              <SavedNote show={saved === 'setup' && !setupChanged} />
             </div>
-          </form>
-        </SettingsSection>
-
-        <SettingsSection
-          title="Checks"
-          hint="Commands every candidate has to pass before sign-off. A failed check becomes a finding the crew fixes. Tasks under way keep the checks they started with."
-        >
-          <ChecksEditor
-            saved={repository.checks}
-            busy={busy === 'checks'}
-            justSaved={saved === 'checks'}
-            onSave={(checks) => save('checks', { checks })}
-          />
-          {errorFor('checks')}
-        </SettingsSection>
-
-        <SettingsSection
-          title="Remove repository"
-          hint="Loxo forgets this repository. The folder and its git history stay on disk."
-        >
-          {errorFor('remove')}
-          <div>
-            <Button variant="danger" onClick={() => void remove()} disabled={busy === 'remove'}>
-              {busy === 'remove' ? 'Removing...' : 'Remove repository'}
-            </Button>
-          </div>
-        </SettingsSection>
+          </SettingsSection>
+        )}
       </div>
     </div>
   );

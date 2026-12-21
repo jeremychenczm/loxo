@@ -1,6 +1,12 @@
-import { Folder } from 'lucide-react';
+import { ExternalLink, Folder } from 'lucide-react';
 import { cx } from '@/lib/cx';
-import { repositoryHealth, type RepositoryInspection } from '@/lib/repositories';
+import {
+  remoteHref,
+  repositoryHealth,
+  repositoryOrigin,
+  type Repository,
+  type RepositoryInspection,
+} from '@/lib/repositories';
 
 const DOT = { ok: 'bg-accent', warn: 'bg-fg-3', bad: 'bg-danger' } as const;
 
@@ -27,5 +33,37 @@ export function RepositoryTile({ size = 28 }: { size?: number }) {
     >
       <Folder size={Math.round(size * 0.55)} />
     </span>
+  );
+}
+
+/** Where the repository comes from: its GitHub address and token state, or its folder on the server. */
+export function RepositoryOrigin({ repository }: { repository: Repository }) {
+  if (repository.source !== 'github') {
+    return <p className="break-all font-mono text-meta text-fg-3">{repository.rootPath}</p>;
+  }
+  const href = remoteHref(repository);
+  const origin = repositoryOrigin(repository);
+  return (
+    <p className="text-meta text-fg-3">
+      Cloned from{' '}
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 break-all font-mono text-fg-2 hover:text-fg hover:underline"
+        >
+          {origin}
+          <ExternalLink size={11} aria-hidden className="shrink-0" />
+        </a>
+      ) : (
+        <span className="break-all font-mono text-fg-2">{origin}</span>
+      )}
+      <span className="block">
+        {repository.hasRemoteToken
+          ? 'An access token is stored encrypted for fetching.'
+          : 'No access token stored; fetching works while the repository is public.'}
+      </span>
+    </p>
   );
 }
