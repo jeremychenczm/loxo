@@ -216,7 +216,7 @@ function RepositoryGroup({
 function RepositoryTree({ query }: { query: string }) {
   const pathname = usePathname();
   const filter = boardFilterOf(useSearchParams());
-  const { tasks, repositories, needsYou } = useShellData();
+  const { tasks, repositories, needsYou, canAddRepositories } = useShellData();
   const [open, setOpen] = useState(() => window.localStorage.getItem(REPOSITORIES_OPEN_KEY) !== 'closed');
   const [doneShown, setDoneShown] = useState<ReadonlySet<string>>(new Set());
   const groups = useMemo(
@@ -265,9 +265,11 @@ function RepositoryTree({ query }: { query: string }) {
           Repositories
         </Link>
         <span className="ml-auto flex items-center">
-          <SmallIconLink href="/repositories/new" label="Add repository">
-            <Plus size={14} />
-          </SmallIconLink>
+          {canAddRepositories && (
+            <SmallIconLink href="/repositories/new" label="Add repository">
+              <Plus size={14} />
+            </SmallIconLink>
+          )}
           <button
             type="button"
             aria-label={open ? 'Collapse repositories' : 'Expand repositories'}

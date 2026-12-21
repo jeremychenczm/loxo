@@ -3,10 +3,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { fetchAgents, type Agent } from '@/lib/agents';
+import { fetchMe } from '@/lib/api';
 import { fetchAllOpenRequests, type HumanRequest, type HumanRequestKind } from '@/lib/human-requests';
 import { fetchProviders, type ProviderView } from '@/lib/providers';
 import { fetchRepositories, type Repository } from '@/lib/repositories';
+import { canAddRepositories, useServerInfo, type ServerInfo } from '@/lib/server';
 import { fetchTasks, type Task } from '@/lib/tasks';
+import { useAuthStore } from '@/store/auth';
 
 export interface ShellData {
   agents: Agent[];
@@ -21,6 +24,10 @@ export interface ShellData {
   openRequests: HumanRequest[];
   /** Tasks with an open request for the user, each with the kind of its oldest one. */
   needsYou: ReadonlyMap<string, HumanRequestKind>;
+  /** Sign-up and repository rules; null until the server answers. */
+  server: ServerInfo | null;
+  /** Whether the signed-in person may add repositories to this server. */
+  canAddRepositories: boolean;
   /** Settles once every source has answered or failed. */
   refresh: () => Promise<void>;
 }
@@ -34,6 +41,8 @@ const EMPTY: ShellData = {
   tasksError: null,
   openRequests: [],
   needsYou: new Map(),
+  server: null,
+  canAddRepositories: false,
   refresh: async () => undefined,
 };
 
@@ -57,6 +66,14 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
   const [requests, setRequests] = useState<HumanRequest[]>([]);
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const { info: server } = useServerInfo();
+
+  // The saved session can predate a role change such as becoming the operator.
+  useEffect(() => {
+    fetchMe().then(setUser, () => undefined);
+  }, [setUser]);
 
   // Each source settles on its own so one failing endpoint does not blank the rest.
   const refresh = useCallback(async () => {
@@ -103,9 +120,22 @@ export function ShellDataProvider({ children }: { children: ReactNode }) {
   }, [requests, tasks, tasksError]);
   const needsYou = useMemo(() => oldestKindPerTask(openRequests), [openRequests]);
 
+  const addRepositories = canAddRepositories(user, server);
   const value = useMemo(
-    () => ({ agents, repositories, providers, tasks, tasksLoaded, tasksError, openRequests, needsYou, refresh }),
-    [agents, repositories, providers, tasks, tasksLoaded, tasksError, openRequests, needsYou, refresh]
+    () => ({
+      agents,
+      repositories,
+      providers,
+      tasks,
+      tasksLoaded,
+      tasksError,
+      openRequests,
+      needsYou,
+      server,
+      canAddRepositories: addRepositories,
+      refresh,
+    }),
+    [agents, repositories, providers, tasks, tasksLoaded, tasksError, openRequests, needsYou, server, addRepositories, refresh]
   );
   return <ShellDataContext.Provider value={value}>{children}</ShellDataContext.Provider>;
 }

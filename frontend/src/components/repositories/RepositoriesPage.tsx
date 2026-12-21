@@ -7,11 +7,12 @@ import { useShellData } from '@/components/shell/ShellData';
 import { LinkButton } from '@/components/ui/Button';
 import { Tag } from '@/components/ui/Chip';
 import { usePageTitle } from '@/lib/page-title';
-import { inspectRepository, type RepositoryInspection } from '@/lib/repositories';
+import { ROLE_LABELS } from '@/lib/members';
+import { inspectRepository, repositoryOrigin, type RepositoryInspection } from '@/lib/repositories';
 import { RepositoryHealthLine, RepositoryTile } from './RepositoryParts';
 
 export function RepositoriesPage() {
-  const { repositories, tasks, tasksLoaded } = useShellData();
+  const { repositories, tasks, tasksLoaded, canAddRepositories } = useShellData();
   const [inspections, setInspections] = useState<Record<string, RepositoryInspection>>({});
   usePageTitle('Repositories');
 
@@ -38,15 +39,18 @@ export function RepositoriesPage() {
         {tasksLoaded && repositories.length > 0 && (
           <span className="hidden whitespace-nowrap text-ui text-fg-3 sm:inline">{repositories.length}</span>
         )}
-        <LinkButton href="/repositories/new" variant="primary" icon={<FolderPlus size={15} />} className="ml-auto">
-          Add repository
-        </LinkButton>
+        {canAddRepositories && (
+          <LinkButton href="/repositories/new" variant="primary" icon={<FolderPlus size={15} />} className="ml-auto">
+            Add repository
+          </LinkButton>
+        )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-10 md:px-5">
         <ul className="max-w-[760px]">
           {repositories.map((repository) => {
             const count = taskCount(repository.id);
+            const origin = repositoryOrigin(repository);
             return (
               <li key={repository.id}>
                 <Link
@@ -59,9 +63,12 @@ export function RepositoriesPage() {
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-[14px] font-semibold">{repository.name}</span>
                         <Tag className="shrink-0 font-mono">{repository.defaultBranch}</Tag>
+                        {repository.role && repository.role !== 'owner' && (
+                          <Tag className="shrink-0">{ROLE_LABELS[repository.role]}</Tag>
+                        )}
                       </span>
-                      <span className="block truncate font-mono text-meta text-fg-3" title={repository.rootPath}>
-                        {repository.rootPath}
+                      <span className="block truncate font-mono text-meta text-fg-3" title={origin}>
+                        {origin}
                       </span>
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:items-start">
@@ -80,12 +87,20 @@ export function RepositoriesPage() {
         {tasksLoaded && repositories.length === 0 && (
           <div className="max-w-[760px] rounded-[10px] bg-side px-4 py-5">
             <p className="text-[14px] font-medium">No repositories yet</p>
-            <p className="mt-1 text-small text-fg-2">
-              A repository is a git checkout on the machine Loxo runs on. Tasks start from its default branch.
-            </p>
-            <LinkButton href="/repositories/new" variant="primary" icon={<FolderPlus size={15} />} className="mt-3">
-              Add repository
-            </LinkButton>
+            {canAddRepositories ? (
+              <>
+                <p className="mt-1 text-small text-fg-2">
+                  Clone a repository from GitHub onto this server. Tasks start from its default branch.
+                </p>
+                <LinkButton href="/repositories/new" variant="primary" icon={<FolderPlus size={15} />} className="mt-3">
+                  Add repository
+                </LinkButton>
+              </>
+            ) : (
+              <p className="mt-1 text-small text-fg-2">
+                Repositories you join show up here. Ask a repository admin for an invite link.
+              </p>
+            )}
           </div>
         )}
       </div>
