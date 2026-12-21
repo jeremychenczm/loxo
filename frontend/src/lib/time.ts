@@ -39,3 +39,14 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   if (elapsed < 30 * DAY) return plural(Math.floor(elapsed / DAY), 'day');
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
+
+/** "in 12 min", "in 3 hours", "in 7 days"; null once the moment has passed. */
+export function timeUntil(iso: string, now: number = Date.now()): string | null {
+  const left = new Date(iso).getTime() - now;
+  if (left <= 0) return null;
+  if (left < MINUTE) return 'in under a minute';
+  const plural = (n: number, unit: string) => `in ${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (left < HOUR) return `in ${Math.max(1, Math.round(left / MINUTE))} min`;
+  if (left < DAY) return plural(Math.max(1, Math.round(left / HOUR)), 'hour');
+  return plural(Math.round(left / DAY), 'day');
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockTime, relativeTime, shortAge } from './time';
+import { clockTime, relativeTime, shortAge, timeUntil } from './time';
 
 describe('shortAge', () => {
   const now = Date.parse('2026-12-19T12:00:00Z');
@@ -48,5 +48,27 @@ describe('relativeTime', () => {
     [2 * 86_400_000, '2 days ago'],
   ])('%i ms ago reads %s', (ms, expected) => {
     expect(relativeTime(ago(ms), now)).toBe(expected);
+  });
+});
+
+describe('timeUntil', () => {
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  const ahead = (ms: number) => new Date(now + ms).toISOString();
+
+  it.each([
+    [20_000, 'in under a minute'],
+    [12 * 60_000, 'in 12 min'],
+    [60 * 60_000, 'in 1 hour'],
+    [3 * 3_600_000, 'in 3 hours'],
+    [86_400_000, 'in 1 day'],
+    [7 * 86_400_000 - 5_000, 'in 7 days'],
+    [30 * 86_400_000, 'in 30 days'],
+  ])('describes %i ms ahead as %s', (ms, text) => {
+    expect(timeUntil(ahead(ms), now)).toBe(text);
+  });
+
+  it('returns null once the moment has passed', () => {
+    expect(timeUntil(ahead(0), now)).toBeNull();
+    expect(timeUntil(ahead(-60_000), now)).toBeNull();
   });
 });
