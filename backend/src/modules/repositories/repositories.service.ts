@@ -87,6 +87,31 @@ export async function getRepository(userId: string, repositoryId: string): Promi
   return repository;
 }
 
+const SETUP_HINT = 'Loxo never changes the folder for you.';
+
+/**
+ * Turns "not a repository" and "no such branch" into what the person has to
+ * do about it, when the folder is not under Git or has no commit at all.
+ */
+async function explainUnusableDirectory(error: unknown, rootPath: string): Promise<never> {
+  if (error instanceof GitDriverError && (error.code === 'not_a_repository' || error.code === 'base_ref_not_branch')) {
+    const state = await localGitDriver.directoryState(rootPath);
+    if (error.code === 'not_a_repository' && state === 'not_a_repository') {
+      throw badRequest(
+        'not_a_repository',
+        `${rootPath} is not a Git repository. Run \`git init\` there and make a first commit yourself, then register it again; ${SETUP_HINT}`
+      );
+    }
+    if (error.code === 'base_ref_not_branch' && state === 'no_commits') {
+      throw badRequest(
+        'no_commits',
+        `${rootPath} has no commits yet. Make a first commit there yourself (after \`git init\`), then register it again; ${SETUP_HINT}`
+      );
+    }
+  }
+  return rethrowGitError(error);
+}
+
 /**
  * Registers an existing repository by its primary checkout root. The path is
  * inspected, never modified: it must be the repository top level and the
@@ -109,7 +134,7 @@ export async function createRepository(
   const defaultBranch = input.defaultBranch?.trim() || 'main';
   const info = await localGitDriver
     .inspectRepository({ rootPath: input.rootPath, baseRef: defaultBranch })
-    .catch(rethrowGitError);
+    .catch((error) => explainUnusableDirectory(error, input.rootPath));
 
   return db.transaction(async (tx) => {
     // Paths compare after case folding on Windows, so no unique index can hold them.

@@ -247,6 +247,14 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     };
   }
 
+  /** Why a directory cannot be registered as is: missing, not under Git, or without a single commit. */
+  async directoryState(rootPath: string): Promise<'missing' | 'not_a_repository' | 'no_commits' | 'has_commits'> {
+    if (!fs.statSync(rootPath, { throwIfNoEntry: false })?.isDirectory()) return 'missing';
+    if ((await tryGit(rootPath, ['rev-parse', '--git-dir'])) === null) return 'not_a_repository';
+    const commit = await tryGit(rootPath, ['rev-list', '-n', '1', '--all']);
+    return commit !== null && line(commit) ? 'has_commits' : 'no_commits';
+  }
+
   async prepareWorkspace(input: PrepareWorkspaceInput): Promise<PrepareWorkspaceResult> {
     const branchName = input.branchName === null ? null : assertSafeRefName(input.branchName);
     const baseRef = assertSafeRefName(input.baseRef);
