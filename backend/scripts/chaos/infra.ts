@@ -151,6 +151,9 @@ export async function startInstance(spec: InstanceSpec): Promise<Instance> {
     SECRETS_KEY,
     STORAGE_ROOT: spec.storageRoot,
     LOXO_CLAUDE_ACP_COMMAND: spec.agentCommand,
+    // Trials register fixture directories from a plain account.
+    LOXO_REPOSITORY_SOURCES: 'github,directory',
+    LOXO_REPOSITORY_CREATORS: 'all',
     RUN_LEASE_TTL_MS: String(LEASE_TTL_MS),
     RUN_KILL_BUDGET_MS: String(KILL_BUDGET_MS),
     RUN_RETRY_BACKOFF_MS: String(RETRY_BACKOFF_MS),

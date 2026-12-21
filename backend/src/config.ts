@@ -9,6 +9,18 @@ function required(name: string): string {
   return value;
 }
 
+function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: T): T {
+  const value = process.env[name]?.trim();
+  if (!value) return fallback;
+  if (!(allowed as readonly string[]).includes(value)) {
+    throw new Error(`${name} must be one of: ${allowed.join(', ')}`);
+  }
+  return value as T;
+}
+
+export type RepositorySource = 'github' | 'directory';
+const REPOSITORY_SOURCES: readonly RepositorySource[] = ['github', 'directory'];
+
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5434/swarmdev',
@@ -60,6 +72,32 @@ export const config = {
    * Directories a registered repository must live under. Empty means any
    * host path is accepted, which suits single-user local installs.
    */
+  /** Who may open an account: anyone, or only people holding an invitation link. */
+  signup: () => oneOf('LOXO_SIGNUP', ['open', 'invite'] as const, 'open'),
+  /**
+   * Where repositories may come from. Team servers clone from GitHub only;
+   * registering a directory on this machine is for development, tests and
+   * single-user installs.
+   */
+  repositorySources: (): ReadonlySet<RepositorySource> => {
+    const listed = (process.env.LOXO_REPOSITORY_SOURCES ?? 'github')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    for (const entry of listed) {
+      if (!(REPOSITORY_SOURCES as readonly string[]).includes(entry)) {
+        throw new Error(`LOXO_REPOSITORY_SOURCES lists an unknown source: ${entry}`);
+      }
+    }
+    return new Set(listed as RepositorySource[]);
+  },
+  /**
+   * Who may create repositories: the server operator, or any signed-in
+   * account. `all` suits development and single-user installs only.
+   */
+  repositoryCreators: () => oneOf('LOXO_REPOSITORY_CREATORS', ['operator', 'all'] as const, 'operator'),
+  /** How long an operator setup token printed at startup stays usable. */
+  operatorSetupTtlMs: Number(process.env.OPERATOR_SETUP_TTL_MS ?? 24 * 60 * 60_000),
   repositoryRoots: (): string[] =>
     (process.env.REPOSITORY_ROOTS ?? '')
       .split(path.delimiter)
@@ -72,4 +110,7 @@ export const config = {
 export function assertRequiredEnv(): void {
   config.jwtSecret();
   config.secretsKey();
+  config.signup();
+  config.repositorySources();
+  config.repositoryCreators();
 }

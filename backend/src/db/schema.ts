@@ -23,11 +23,25 @@ export const users = pgTable('users', {
   taskCounter: integer('task_counter').notNull().default(0),
   /** Last authenticated activity; drives presence for other members. */
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  /** The server operator, who creates repositories; at most one account. */
+  isOperator: boolean('is_operator').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex('users_one_operator').on(t.isOperator).where(sql`${t.isOperator}`)]);
 
 export type User = typeof users.$inferSelect;
+
+/**
+ * One-time tokens for creating the operator account, printed in the server
+ * log while no operator exists. Only the hash is stored; all are deleted once
+ * the operator exists.
+ */
+export const operatorSetupTokens = pgTable('operator_setup_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Model provider credentials, scoped per user. `apiKeyEncrypted` holds an

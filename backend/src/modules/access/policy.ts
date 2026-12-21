@@ -92,8 +92,11 @@ export type RouteRule =
   | { access: 'run_token' }
   /** The signed-in person's own account and personal resources: agents, providers, crews. */
   | { access: 'self' }
-  /** Server-wide actions; only the server operator. */
-  | { access: 'operator' }
+  /**
+   * Creating a repository: the server operator, or any signed-in account when
+   * LOXO_REPOSITORY_CREATORS=all.
+   */
+  | { access: 'repository_create' }
   /** Returns only what the person may view. */
   | { access: 'listing' }
   | { access: 'repository'; action: RepositoryAction; fields?: Readonly<Record<string, RepositoryAction>> }
@@ -121,6 +124,7 @@ export const ROUTE_RULES: Readonly<Record<string, RouteRule>> = {
 
   'POST /auth/register': { access: 'public' },
   'POST /auth/login': { access: 'public' },
+  'POST /auth/setup': { access: 'public' },
   'GET /auth/me': self,
 
   'GET /api/providers': self,
@@ -147,7 +151,7 @@ export const ROUTE_RULES: Readonly<Record<string, RouteRule>> = {
   'DELETE /api/crews/:id': self,
 
   'GET /api/repositories': { access: 'listing' },
-  'POST /api/repositories': { access: 'operator' },
+  'POST /api/repositories': { access: 'repository_create' },
   'GET /api/repositories/:id': { access: 'repository', action: 'view' },
   'PATCH /api/repositories/:id': {
     access: 'repository',

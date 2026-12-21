@@ -9,6 +9,7 @@ import { handOffActiveRuns } from './modules/runs/wake';
 import { configureEgressProxy } from './http/egress-proxy';
 import { createApp } from './http/app';
 import { attachWsGateway } from './ws/gateway';
+import { issueOperatorSetupToken } from './modules/auth/operator.service';
 
 assertRequiredEnv();
 configureEgressProxy();
@@ -25,6 +26,15 @@ server.listen(config.port, () => {
   void workshopGitReady().then((ready) => {
     if (!ready) console.warn('git 2.38 or later is required for workshops on a repository; they will be refused');
   });
+  issueOperatorSetupToken().then(
+    (token) => {
+      if (!token) return;
+      const hours = Math.round(config.operatorSetupTtlMs / 3_600_000);
+      console.log(`No operator account yet. One-time setup token (valid ${hours} h): ${token}`);
+      console.log('Create the operator with POST /auth/setup { token, email, password, username }.');
+    },
+    (error) => console.error('Could not issue an operator setup token:', error)
+  );
 });
 
 // Takes over runs whose owner died (this process included) and promotes waiting runs.

@@ -6,6 +6,8 @@ import {
   authorizeRun,
   authorizeTask,
 } from '../../modules/access/access.service';
+import { isOperator } from '../../modules/auth/operator.service';
+import { config } from '../../config';
 import { actionsForRoute, ROUTE_RULES, type RouteRule } from '../../modules/access/policy';
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from '../errors';
 import type { AuthedRequest } from './auth';
@@ -84,9 +86,9 @@ async function resolveAccess(rule: RouteRule, actorId: string, req: Request): Pr
     case 'self':
     case 'listing':
       return personal;
-    case 'operator':
-      // TODO(access): admit only the server operator once operator accounts exist.
-      return personal;
+    case 'repository_create':
+      if (config.repositoryCreators() === 'all' || (await isOperator(actorId))) return personal;
+      throw forbidden('Only the server operator can create repositories');
 
     case 'repository': {
       const id = idParam(req, 'Repository not found');

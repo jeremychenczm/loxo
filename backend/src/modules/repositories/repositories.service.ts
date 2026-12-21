@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import { db } from '../../db/client';
 import { repositories, repositoryMembers, type Repository, type RepositoryCheck } from '../../db/schema';
-import { badRequest, conflict, notFound } from '../../http/errors';
+import { badRequest, conflict, HttpError, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
 import { memberRepositoryIds, noteMembershipChanged } from '../access/access.service';
@@ -90,12 +90,20 @@ export async function getRepository(userId: string, repositoryId: string): Promi
 /**
  * Registers an existing repository by its primary checkout root. The path is
  * inspected, never modified: it must be the repository top level and the
- * default branch must exist locally.
+ * default branch must exist locally. A path is registered once on the server,
+ * whoever registers it.
  */
 export async function createRepository(
   userId: string,
   input: CreateRepositoryInput
 ): Promise<Repository> {
+  if (!config.repositorySources().has('directory')) {
+    throw new HttpError(
+      403,
+      'source_not_enabled',
+      'Registering a directory on the server is turned off here; clone the repository from GitHub instead'
+    );
+  }
   assertAllowedRoot(input.rootPath);
   assertUniqueCheckNames(input.checks);
   const defaultBranch = input.defaultBranch?.trim() || 'main';
@@ -103,12 +111,13 @@ export async function createRepository(
     .inspectRepository({ rootPath: input.rootPath, baseRef: defaultBranch })
     .catch(rethrowGitError);
 
-  const existing = await db.select().from(repositories).where(eq(repositories.userId, userId));
-  if (existing.some((r) => comparablePath(r.rootPath) === comparablePath(info.root))) {
-    throw conflict('repository_exists', 'This repository is already registered');
-  }
-
   return db.transaction(async (tx) => {
+    // Paths compare after case folding on Windows, so no unique index can hold them.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('repository_registration', 0))`);
+    const existing = await tx.select({ rootPath: repositories.rootPath }).from(repositories);
+    if (existing.some((r) => comparablePath(r.rootPath) === comparablePath(info.root))) {
+      throw conflict('repository_exists', 'This repository is already registered');
+    }
     const [created] = await tx
       .insert(repositories)
       .values({

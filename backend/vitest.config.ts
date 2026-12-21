@@ -13,6 +13,9 @@ export default defineConfig({
       DATABASE_URL: 'postgres://postgres:postgres@localhost:5434/swarmdev_test',
       // The run-level tests drive single runs on tasks outside a workshop.
       LOXO_LEGACY_TASKS: 'on',
+      // Suites register fixture directories as any account; operator-only creation is covered in operator.test.ts.
+      LOXO_REPOSITORY_SOURCES: 'github,directory',
+      LOXO_REPOSITORY_CREATORS: 'all',
       // Workspaces and adapters the suite creates stay out of the developer's data/storage.
       STORAGE_ROOT: process.env.STORAGE_ROOT ?? path.join(os.tmpdir(), 'loxo-test-storage'),
     },

@@ -2,18 +2,20 @@ import bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { users, type User } from '../../db/schema';
-import { conflict, unauthorized } from '../../http/errors';
+import { config } from '../../config';
+import { conflict, HttpError, unauthorized } from '../../http/errors';
 
-const BCRYPT_ROUNDS = 10;
+export const BCRYPT_ROUNDS = 10;
 
 export interface PublicUser {
   id: string;
   email: string;
   username: string;
+  isOperator: boolean;
 }
 
-function toPublic(user: User): PublicUser {
-  return { id: user.id, email: user.email, username: user.username };
+export function toPublic(user: User): PublicUser {
+  return { id: user.id, email: user.email, username: user.username, isOperator: user.isOperator };
 }
 
 export async function registerUser(input: {
@@ -21,6 +23,9 @@ export async function registerUser(input: {
   username: string;
   password: string;
 }): Promise<PublicUser> {
+  if (config.signup() === 'invite') {
+    throw new HttpError(403, 'signup_closed', 'Sign-up on this server needs an invitation link');
+  }
   const [byEmail] = await db.select().from(users).where(eq(users.email, input.email)).limit(1);
   if (byEmail) throw conflict('email_taken', 'Email is already registered');
 

@@ -81,10 +81,11 @@ describe('task creation', () => {
   });
 
   it("rejects another user's repository", async () => {
+    const foreignDir = await initFixtureRepo(path.join(sandbox, 'foreign'));
     const foreign = await request(app)
       .post('/api/repositories')
       .set(otherAuth())
-      .send({ rootPath: repoDir });
+      .send({ rootPath: foreignDir });
     expect(foreign.status).toBe(201);
     const res = await request(app)
       .post('/api/tasks')
