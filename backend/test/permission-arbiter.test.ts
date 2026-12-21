@@ -2,7 +2,8 @@ import path from 'node:path';
 import { fakeAgentCommand } from '@swarmdev/fake-agent';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pool } from '../src/db/client';
+import { db, pool } from '../src/db/client';
+import { runs } from '../src/db/schema';
 import { createApp } from '../src/http/app';
 import { AcpHost } from '../src/modules/hosts/acp-host';
 import type { PermissionRequest } from '../src/modules/hosts/host.types';
@@ -14,6 +15,8 @@ const T = 30_000;
 let token = '';
 let otherToken = '';
 let taskId = '';
+/** The run that asks, as task runs always name theirs; its agent's owner answers. */
+let asking = { runId: '', agentId: '' };
 let sandbox = '';
 
 const auth = (t = token) => ({ Authorization: `Bearer ${t}` });
@@ -30,6 +33,12 @@ beforeAll(async () => {
   otherToken = other.body.token;
   const task = await request(app).post('/api/tasks').set(auth()).send({ playbook: 'legacy', title: 'Guarded work' });
   taskId = task.body.task.id;
+  const agent = await request(app).post('/api/agents').set(auth()).send({ name: 'Pusher', runtime: 'claude-code' });
+  const [run] = await db
+    .insert(runs)
+    .values({ userId: reg.body.user.id, agentId: agent.body.agent.id, agentName: 'Pusher', taskId, trigger: 'manual', status: 'succeeded' })
+    .returning();
+  asking = { runId: run!.id, agentId: agent.body.agent.id };
   sandbox = makeSandbox('arbiter');
 });
 
@@ -69,6 +78,7 @@ function arbiter(askTimeoutMs = 10_000, withTask = true) {
   return createPermissionArbiter({
     context: { permission: 'full', workspaceRoot: sandbox },
     taskId: withTask ? taskId : null,
+    ...asking,
     askTimeoutMs,
   });
 }

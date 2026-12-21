@@ -27,9 +27,10 @@ import { advanceAfterRunEnded, carriedOver, dispatchContinues, noteRunEnded } fr
  *   stop      cancelled    stays quarantined                none
  *
  * The task's status never changes; an expired request counts as stop.
+ * `answererId` is the person deciding; the run keeps its own scope owner.
  */
 export async function decideInterruptedRun(
-  userId: string,
+  answererId: string,
   request: HumanRequest,
   input: { choice: string; note?: string }
 ): Promise<HumanRequest> {
@@ -50,7 +51,7 @@ export async function decideInterruptedRun(
     const discardTo =
       choice === 'discard' && run.beforeHead && run.beforeTree ? { head: run.beforeHead, tree: run.beforeTree } : null;
     if (choice === 'discard' && !discardTo) throw badRequest('invalid_choice', 'The run has no before-state to discard to');
-    observed = await settleWorkspaceForDecision(userId, workspace, discardTo);
+    observed = await settleWorkspaceForDecision(run.userId, workspace, discardTo);
   }
 
   crashPoint('decision.before_commit');
@@ -65,7 +66,7 @@ export async function decideInterruptedRun(
         status: 'answered',
         answer: { choice, ...(input.note ? { note: input.note } : {}) },
         answeredAt: sql`now()`,
-        answeredBy: userId,
+        answeredBy: answererId,
       })
       .where(
         and(
@@ -85,7 +86,7 @@ export async function decideInterruptedRun(
     if (continues) {
       queued.push(
         await createQueuedRun(
-          userId,
+          run.userId,
           {
             agentId: run.agentId!,
             agentName: run.agentName,
@@ -101,7 +102,7 @@ export async function decideInterruptedRun(
       );
     }
     if (run.taskId) {
-      await addSystemTurn(userId, run.taskId, `Interrupted run by ${run.agentName}: ${DECISION_NOTE[choice]}`, {}, tx);
+      await addSystemTurn(run.userId, run.taskId, `Interrupted run by ${run.agentName}: ${DECISION_NOTE[choice]}`, {}, tx);
     }
     return { answered, queued };
   });

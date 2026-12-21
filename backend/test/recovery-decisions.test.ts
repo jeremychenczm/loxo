@@ -202,7 +202,7 @@ describe('deciding on an interrupted run', () => {
     const offTheMenu = await answer(decision.id, 'discard');
     expect(offTheMenu.status).toBe(400);
     expect(offTheMenu.body.code).toBe('invalid_choice');
-    await expect(answerHumanRequest(userId, decision.id, { choice: 'stop' })).rejects.toMatchObject({
+    await expect(answerHumanRequest(userId, decision.id, { choice: 'stop' }, userId)).rejects.toMatchObject({
       status: 409,
       code: 'decision_path_required',
     });

@@ -43,12 +43,14 @@ function assertReviewable(task: Task, body: string): string {
  * A person's decision: record it, put it on the timeline, then move the
  * task, so the lead's next run reads it on the timeline. On a code task an approval
  * pins the current fingerprint and leaves the task in review until merge or
- * keep-branch succeeds against it.
+ * keep-branch succeeds against it. `reviewerId` is the person deciding; the
+ * task stays in `userId`'s scope.
  */
 export async function recordApproval(
   userId: string,
   taskId: string,
-  input: { decision: ApprovalDecision; body: string }
+  input: { decision: ApprovalDecision; body: string },
+  reviewerId: string
 ): Promise<Approval> {
   const task = await findOwnedTask(userId, taskId);
   const body = assertReviewable(task, input.body);
@@ -60,7 +62,7 @@ export async function recordApproval(
     .insert(approvals)
     .values({
       taskId,
-      userId,
+      userId: reviewerId,
       decision: input.decision,
       body,
       changeSnapshotId: snapshot?.id ?? null,
@@ -68,7 +70,7 @@ export async function recordApproval(
     })
     .returning();
 
-  await addHumanTurn(userId, taskId, `${DECISION_LABEL[input.decision]} ${body}`);
+  await addHumanTurn(userId, taskId, `${DECISION_LABEL[input.decision]} ${body}`, reviewerId);
 
   if (input.decision === 'approved' && codeTask) return approval!;
   await moveTask(userId, taskId, {

@@ -70,10 +70,12 @@ export async function expireOverdueRequests(): Promise<number> {
   return rows.length;
 }
 
+/** Answers a request on a task in `userId`'s scope, on behalf of `answererId`. */
 export async function answerHumanRequest(
   userId: string,
   requestId: string,
-  input: { choice: string; note?: string }
+  input: { choice: string; note?: string },
+  answererId: string
 ): Promise<HumanRequest> {
   const request = await ownedRequest(userId, requestId);
   // A retry decision changes run and workspace state; it has its own path.
@@ -96,7 +98,7 @@ export async function answerHumanRequest(
         status: 'answered',
         answer: { choice: input.choice, ...(input.note ? { note: input.note } : {}) },
         answeredAt: sql`now()`,
-        answeredBy: userId,
+        answeredBy: answererId,
       })
       .where(
         and(

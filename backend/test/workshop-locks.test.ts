@@ -186,7 +186,7 @@ describe.each([
         return noteRunEnded(tx, row!.id, { kind: 'settled', status: 'succeeded' });
       })
     );
-    const answering = settled(answerHumanRequest(userId, req!.id, { choice: 'retry' }));
+    const answering = settled(answerHumanRequest(userId, req!.id, { choice: 'retry' }, userId));
     await pause(300);
     advance.release();
     await advance.done;

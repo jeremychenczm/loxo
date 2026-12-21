@@ -57,9 +57,10 @@ async function appendCompletedTurn(taskId: string, input: AppendInput, ex: Execu
   });
 }
 
-export async function addHumanTurn(userId: string, taskId: string, content: string): Promise<Turn> {
+/** A person's turn on a task in `userId`'s scope, credited to its author. */
+export async function addHumanTurn(userId: string, taskId: string, content: string, authorId: string): Promise<Turn> {
   await assertOwnedTask(userId, taskId);
-  return appendCompletedTurn(taskId, { kind: 'human', authorUserId: userId, content });
+  return appendCompletedTurn(taskId, { kind: 'human', authorUserId: authorId, content });
 }
 
 export async function addAgentTurn(

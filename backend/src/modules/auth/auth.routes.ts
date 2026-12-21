@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { badRequest, notFound } from '../../http/errors';
 import { authenticateUser, getUserById, registerUser } from './auth.service';
@@ -18,7 +19,7 @@ const loginSchema = z.object({
 
 export const authRouter = Router();
 
-authRouter.post('/register', async (req, res, next) => {
+authRouter.post('/register', guard, async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -31,7 +32,7 @@ authRouter.post('/register', async (req, res, next) => {
   }
 });
 
-authRouter.post('/login', async (req, res, next) => {
+authRouter.post('/login', guard, async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -44,7 +45,7 @@ authRouter.post('/login', async (req, res, next) => {
   }
 });
 
-authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
+authRouter.get('/me', requireAuth, guard, async (req: AuthedRequest, res, next) => {
   try {
     const user = await getUserById(req.auth!.userId);
     if (!user) throw notFound('User not found');

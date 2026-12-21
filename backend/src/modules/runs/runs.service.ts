@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import { db, type Executor } from '../../db/client';
 import {
@@ -14,6 +14,7 @@ import {
   type RunTrigger,
 } from '../../db/schema';
 import { notFound } from '../../http/errors';
+import { viewableTask } from '../access/access.service';
 import { crashPoint } from '../ownership/crash-points';
 import { FencedError, recordFenceRejection } from '../ownership/fence';
 import { instanceId } from '../ownership/instance';
@@ -125,11 +126,17 @@ export async function getRun(userId: string, runId: string): Promise<Run> {
   return run;
 }
 
+/** Runs on tasks the person may view, and their own runs outside any task; newest first. */
 export async function listRuns(
-  userId: string,
+  actorId: string,
   filter: { taskId?: string; agentId?: string; status?: RunStatus }
 ): Promise<Run[]> {
-  const conditions = [eq(runs.userId, userId)];
+  const conditions = [
+    or(
+      inArray(runs.taskId, db.select({ id: tasks.id }).from(tasks).where(viewableTask(actorId))),
+      and(isNull(runs.taskId), eq(runs.userId, actorId))
+    )!,
+  ];
   if (filter.taskId) conditions.push(eq(runs.taskId, filter.taskId));
   if (filter.agentId) conditions.push(eq(runs.agentId, filter.agentId));
   if (filter.status) conditions.push(eq(runs.status, filter.status));

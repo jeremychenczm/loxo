@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { badRequest } from '../../http/errors';
-import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
+import { accessOf, guard, type GuardedRequest } from '../../http/middleware/access';
+import { requireAuth } from '../../http/middleware/auth';
 import {
   createRepository,
   deleteRepository,
-  getRepository,
   inspectRepository,
   listRepositories,
   updateRepository,
@@ -39,53 +39,53 @@ function parseOr400<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknow
   return parsed.data;
 }
 
-repositoriesRouter.get('/', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ repositories: await listRepositories(req.auth!.userId) });
+    res.json({ repositories: await listRepositories(accessOf(req).actorId) });
   } catch (error) {
     next(error);
   }
 });
 
-repositoriesRouter.post('/', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.post('/', guard, async (req: GuardedRequest, res, next) => {
   try {
     const input = parseOr400(createSchema, req.body);
-    res.status(201).json({ repository: await createRepository(req.auth!.userId, input) });
+    res.status(201).json({ repository: await createRepository(accessOf(req).actorId, input) });
   } catch (error) {
     next(error);
   }
 });
 
-repositoriesRouter.get('/:id', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.get('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ repository: await getRepository(req.auth!.userId, String(req.params.id)) });
+    res.json({ repository: accessOf(req).repository! });
   } catch (error) {
     next(error);
   }
 });
 
-repositoriesRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.patch('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
     const input = parseOr400(settingsSchema, req.body);
     res.json({
-      repository: await updateRepository(req.auth!.userId, String(req.params.id), input),
+      repository: await updateRepository(accessOf(req).ownerId, String(req.params.id), input),
     });
   } catch (error) {
     next(error);
   }
 });
 
-repositoriesRouter.post('/:id/inspect', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.post('/:id/inspect', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ inspection: await inspectRepository(req.auth!.userId, String(req.params.id)) });
+    res.json({ inspection: await inspectRepository(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
-repositoriesRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+repositoriesRouter.delete('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
-    await deleteRepository(req.auth!.userId, String(req.params.id));
+    await deleteRepository(accessOf(req).ownerId, String(req.params.id));
     res.json({ ok: true });
   } catch (error) {
     next(error);

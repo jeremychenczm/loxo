@@ -4,6 +4,7 @@ import path from 'node:path';
 import multer from 'multer';
 import { z } from 'zod';
 import { badRequest, notFound } from '../../http/errors';
+import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { storage } from '../../storage/layout';
 import { db } from '../../db/client';
@@ -31,7 +32,7 @@ export const agentsRouter = Router();
 
 // Public: avatars are embedded via <img>, which cannot send Authorization.
 // Agent ids are UUIDs; treat them as unguessable capability tokens here.
-agentsRouter.get('/:id/avatar', async (req, res, next) => {
+agentsRouter.get('/:id/avatar', guard, async (req, res, next) => {
   try {
     const [agent] = await db
       .select({ userId: agents.userId, avatarFile: agents.avatarFile })
@@ -77,7 +78,7 @@ function parseOr400<T>(schema: z.ZodType<T>, body: unknown): T {
   return parsed.data;
 }
 
-agentsRouter.get('/', async (req: AuthedRequest, res, next) => {
+agentsRouter.get('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ agents: await listAgents(req.auth!.userId) });
   } catch (error) {
@@ -85,7 +86,7 @@ agentsRouter.get('/', async (req: AuthedRequest, res, next) => {
   }
 });
 
-agentsRouter.post('/', async (req: AuthedRequest, res, next) => {
+agentsRouter.post('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     const input = parseOr400(createSchema, req.body);
     const agent = await createAgent(req.auth!.userId, {
@@ -98,7 +99,7 @@ agentsRouter.post('/', async (req: AuthedRequest, res, next) => {
   }
 });
 
-agentsRouter.get('/:id', async (req: AuthedRequest, res, next) => {
+agentsRouter.get('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ agent: await getAgent(req.auth!.userId, String(req.params.id)) });
   } catch (error) {
@@ -106,7 +107,7 @@ agentsRouter.get('/:id', async (req: AuthedRequest, res, next) => {
   }
 });
 
-agentsRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
+agentsRouter.patch('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     const input = parseOr400(updateSchema, req.body);
     res.json({ agent: await updateAgent(req.auth!.userId, String(req.params.id), input) });
@@ -115,7 +116,7 @@ agentsRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
   }
 });
 
-agentsRouter.patch('/:id/config', async (req: AuthedRequest, res, next) => {
+agentsRouter.patch('/:id/config', guard, async (req: AuthedRequest, res, next) => {
   try {
     const input = parseOr400(configSchema, req.body);
     res.json({ agent: await updateAgentConfig(req.auth!.userId, String(req.params.id), input) });
@@ -124,7 +125,7 @@ agentsRouter.patch('/:id/config', async (req: AuthedRequest, res, next) => {
   }
 });
 
-agentsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+agentsRouter.delete('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     await deleteAgent(req.auth!.userId, String(req.params.id));
     res.json({ ok: true });
@@ -135,6 +136,7 @@ agentsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
 
 agentsRouter.post(
   '/:id/avatar',
+  guard,
   avatarUpload.single('avatar'),
   async (req: AuthedRequest, res, next) => {
     try {
@@ -162,7 +164,7 @@ agentsRouter.post(
 );
 
 // Readiness snapshot: CLI availability plus provider/model wiring.
-agentsRouter.get('/:id/diagnostics', async (req: AuthedRequest, res, next) => {
+agentsRouter.get('/:id/diagnostics', guard, async (req: AuthedRequest, res, next) => {
   try {
     const agent = await getAgent(req.auth!.userId, String(req.params.id));
     const cli =

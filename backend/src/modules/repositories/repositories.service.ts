@@ -1,11 +1,12 @@
 import path from 'node:path';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { config } from '../../config';
 import { db } from '../../db/client';
 import { repositories, repositoryMembers, type Repository, type RepositoryCheck } from '../../db/schema';
 import { badRequest, conflict, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
+import { memberRepositoryIds } from '../access/access.service';
 import {
   findRepository,
   hasActiveWorkspaces,
@@ -71,11 +72,12 @@ function assertUniqueCheckNames(checks: RepositoryCheck[] | undefined): void {
   }
 }
 
-export async function listRepositories(userId: string): Promise<Repository[]> {
+/** Repositories the person belongs to, in any role. */
+export async function listRepositories(actorId: string): Promise<Repository[]> {
   return db
     .select()
     .from(repositories)
-    .where(eq(repositories.userId, userId))
+    .where(inArray(repositories.id, memberRepositoryIds(actorId)))
     .orderBy(asc(repositories.createdAt));
 }
 
@@ -101,7 +103,7 @@ export async function createRepository(
     .inspectRepository({ rootPath: input.rootPath, baseRef: defaultBranch })
     .catch(rethrowGitError);
 
-  const existing = await listRepositories(userId);
+  const existing = await db.select().from(repositories).where(eq(repositories.userId, userId));
   if (existing.some((r) => comparablePath(r.rootPath) === comparablePath(info.root))) {
     throw conflict('repository_exists', 'This repository is already registered');
   }

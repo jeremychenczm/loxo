@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../../config';
 import { badRequest, conflict } from '../../http/errors';
-import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
+import { accessOf, guard, type GuardedRequest } from '../../http/middleware/access';
+import { requireAuth } from '../../http/middleware/auth';
 import { requestWake } from '../runs/wake';
 import {
   abandonTaskWorkspace,
@@ -18,7 +19,6 @@ import {
   createTask,
   deleteTask,
   getBoard,
-  getTask,
   isWorkshop,
   listTasks,
   MAX_TASK_MEMBERS,
@@ -36,57 +36,55 @@ tasksRouter.use(requireAuth);
 
 // Code workspace state and evidence. Preparation normally happens at run
 // admission; the manual endpoints exist for diagnosis and recovery.
-tasksRouter.get('/:id/workspace', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/workspace', guard, async (req: GuardedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
-    res.json({ workspace: await getTaskWorkspace(req.auth!.userId, String(req.params.id)) });
+    res.json({ workspace: await getTaskWorkspace(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/workspace/prepare', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspace/prepare', guard, async (req: GuardedRequest, res, next) => {
   try {
-    const task = await getTask(req.auth!.userId, String(req.params.id));
-    res.json({ workspace: await prepareTaskWorkspace(req.auth!.userId, task) });
+    const { ownerId, task } = accessOf(req);
+    res.json({ workspace: await prepareTaskWorkspace(ownerId, task!) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/workspace/reconcile', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspace/reconcile', guard, async (req: GuardedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
-    res.json({ workspace: await reconcileTaskWorkspace(req.auth!.userId, String(req.params.id)) });
+    res.json({ workspace: await reconcileTaskWorkspace(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/:id/changes', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/changes', guard, async (req: GuardedRequest, res, next) => {
   try {
-    await getTask(req.auth!.userId, String(req.params.id)); // ownership
-    res.json(await getTaskChanges(req.auth!.userId, String(req.params.id)));
+    res.json(await getTaskChanges(accessOf(req).ownerId, String(req.params.id)));
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/workspaces/:workspaceId/reconcile', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspaces/:workspaceId/reconcile', guard, async (req: GuardedRequest, res, next) => {
   try {
     res.json({
-      workspace: await reconcileWorkspace(req.auth!.userId, String(req.params.id), String(req.params.workspaceId)),
+      workspace: await reconcileWorkspace(accessOf(req).ownerId, String(req.params.id), String(req.params.workspaceId)),
     });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/workspace/merge', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspace/merge', guard, async (req: GuardedRequest, res, next) => {
   try {
-    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
+    const { ownerId, task } = accessOf(req);
+    refuseWorkshop(task!);
     res.json(
-      await finalizeTaskWorkspace(req.auth!.userId, String(req.params.id), {
+      await finalizeTaskWorkspace(ownerId, task!.id, {
         action: 'merge',
         confirmCheckpoint: req.body?.confirmCheckpoint === true,
       })
@@ -96,11 +94,12 @@ tasksRouter.post('/:id/workspace/merge', async (req: AuthedRequest, res, next) =
   }
 });
 
-tasksRouter.post('/:id/workspace/keep-branch', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspace/keep-branch', guard, async (req: GuardedRequest, res, next) => {
   try {
-    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
+    const { ownerId, task } = accessOf(req);
+    refuseWorkshop(task!);
     res.json(
-      await finalizeTaskWorkspace(req.auth!.userId, String(req.params.id), {
+      await finalizeTaskWorkspace(ownerId, task!.id, {
         action: 'keep_branch',
         confirmCheckpoint: req.body?.confirmCheckpoint === true,
       })
@@ -110,11 +109,12 @@ tasksRouter.post('/:id/workspace/keep-branch', async (req: AuthedRequest, res, n
   }
 });
 
-tasksRouter.post('/:id/workspace/abandon', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/workspace/abandon', guard, async (req: GuardedRequest, res, next) => {
   try {
-    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
+    const { ownerId, task } = accessOf(req);
+    refuseWorkshop(task!);
     res.json(
-      await abandonTaskWorkspace(req.auth!.userId, String(req.params.id), {
+      await abandonTaskWorkspace(ownerId, task!.id, {
         confirmDiscard: req.body?.confirmDiscard === true,
       })
     );
@@ -135,7 +135,7 @@ const taskStatus = z.enum([
 
 const memberIds = z.array(z.string().uuid()).max(MAX_TASK_MEMBERS);
 
-tasksRouter.get('/', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({
       repositoryId: z.string().uuid().optional(),
@@ -144,24 +144,24 @@ tasksRouter.get('/', async (req: AuthedRequest, res, next) => {
     });
     const parsed = schema.safeParse(req.query);
     if (!parsed.success) throw badRequest('invalid_input', 'Invalid task filter');
-    res.json({ tasks: await toTaskViews(await listTasks(req.auth!.userId, parsed.data)) });
+    res.json({ tasks: await toTaskViews(await listTasks(accessOf(req).actorId, parsed.data)) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/board', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/board', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({ repositoryId: z.string().uuid().optional() });
     const parsed = schema.safeParse(req.query);
     if (!parsed.success) throw badRequest('invalid_input', 'Invalid board filter');
-    res.json({ board: await getBoard(req.auth!.userId, parsed.data.repositoryId) });
+    res.json({ board: await getBoard(accessOf(req).actorId, parsed.data.repositoryId) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({
       title: z.string().trim().min(1).max(300),
@@ -177,22 +177,23 @@ tasksRouter.post('/', async (req: AuthedRequest, res, next) => {
     if (parsed.data.playbook === 'legacy' && !config.legacyTasks) {
       throw badRequest('legacy_tasks_off', 'Tasks outside a workshop are turned off; use the build or solo playbook');
     }
-    const task = await createTask(req.auth!.userId, parsed.data);
+    const { ownerId, actorId } = accessOf(req);
+    const task = await createTask(ownerId, parsed.data, actorId);
     res.status(201).json({ task: await toTaskView(task) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/:id', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ task: await toTaskView(await getTask(req.auth!.userId, String(req.params.id))) });
+    res.json({ task: await toTaskView(accessOf(req).task!) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
+tasksRouter.patch('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({
       title: z.string().trim().min(1).max(300).optional(),
@@ -202,14 +203,14 @@ tasksRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('invalid_input', 'Invalid task update');
-    const task = await updateTask(req.auth!.userId, String(req.params.id), parsed.data);
+    const task = await updateTask(accessOf(req).ownerId, String(req.params.id), parsed.data);
     res.json({ task: await toTaskView(task) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/move', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/move', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({
       status: taskStatus,
@@ -217,42 +218,44 @@ tasksRouter.post('/:id/move', async (req: AuthedRequest, res, next) => {
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('invalid_input', 'Invalid move');
-    const task = await moveTask(req.auth!.userId, String(req.params.id), parsed.data);
+    const task = await moveTask(accessOf(req).ownerId, String(req.params.id), parsed.data);
     res.json({ task: await toTaskView(task) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/start', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/start', guard, async (req: GuardedRequest, res, next) => {
   try {
-    const task = await startWorkshop(req.auth!.userId, String(req.params.id));
+    const { ownerId, actorId } = accessOf(req);
+    const task = await startWorkshop(ownerId, String(req.params.id), actorId);
     res.status(202).json({ task: await toTaskView(task) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/:id/workshop', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/workshop', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ workshop: await workshopView(req.auth!.userId, String(req.params.id)) });
+    res.json({ workshop: await workshopView(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/:id/workshop/diff', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/workshop/diff', guard, async (req: GuardedRequest, res, next) => {
   try {
     const packageKey = typeof req.query.package === 'string' && req.query.package ? req.query.package : undefined;
-    res.json(await workshopDiff(req.auth!.userId, String(req.params.id), packageKey));
+    res.json(await workshopDiff(accessOf(req).ownerId, String(req.params.id), packageKey));
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/stop', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/stop', guard, async (req: GuardedRequest, res, next) => {
   try {
-    const task = await stopWorkshop(req.auth!.userId, String(req.params.id));
+    const { ownerId, actorId } = accessOf(req);
+    const task = await stopWorkshop(ownerId, String(req.params.id), actorId);
     res.json({ task: await toTaskView(task) });
   } catch (error) {
     next(error);
@@ -266,25 +269,25 @@ function refuseWorkshop(task: { playbook: string }): void {
   }
 }
 
-tasksRouter.post('/:id/wake', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/wake', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({ reason: z.string().trim().max(2000).optional() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('invalid_input', 'Invalid wake request');
 
-    const task = await getTask(req.auth!.userId, String(req.params.id));
-    if (isWorkshop(task)) {
+    const { ownerId, task } = accessOf(req);
+    if (isWorkshop(task!)) {
       throw conflict('workshop_task', 'The workshop engine starts runs on this task');
     }
-    if (!task.leadAgentId) {
+    if (!task!.leadAgentId) {
       throw badRequest('no_lead', 'Choose a lead agent for this task first');
     }
-    const decision = await requestWake(req.auth!.userId, {
-      agentId: task.leadAgentId,
-      taskId: task.id,
+    const decision = await requestWake(ownerId, {
+      agentId: task!.leadAgentId,
+      taskId: task!.id,
       trigger: 'manual',
       reason:
-        parsed.data.reason ?? `Manual wake on task #${task.number}: ${task.title}`,
+        parsed.data.reason ?? `Manual wake on task #${task!.number}: ${task!.title}`,
     });
     res.status(202).json({ run: decision.run, admitted: decision.admitted });
   } catch (error) {
@@ -292,37 +295,38 @@ tasksRouter.post('/:id/wake', async (req: AuthedRequest, res, next) => {
   }
 });
 
-tasksRouter.get('/:id/turns', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/turns', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ turns: await listTurns(req.auth!.userId, String(req.params.id)) });
+    res.json({ turns: await listTurns(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
 /** A person's interjection on the timeline; every member sees it on their next turn. */
-tasksRouter.post('/:id/turns', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/turns', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({ content: z.string().trim().min(1).max(20000) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) throw badRequest('invalid_input', 'Turn content is required');
+    const { ownerId, actorId } = accessOf(req);
     res.status(201).json({
-      turn: await addHumanTurn(req.auth!.userId, String(req.params.id), parsed.data.content),
+      turn: await addHumanTurn(ownerId, String(req.params.id), parsed.data.content, actorId),
     });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.get('/:id/approvals', async (req: AuthedRequest, res, next) => {
+tasksRouter.get('/:id/approvals', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ approvals: await listApprovals(req.auth!.userId, String(req.params.id)) });
+    res.json({ approvals: await listApprovals(accessOf(req).ownerId, String(req.params.id)) });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.post('/:id/approvals', async (req: AuthedRequest, res, next) => {
+tasksRouter.post('/:id/approvals', guard, async (req: GuardedRequest, res, next) => {
   try {
     const schema = z.object({
       decision: z.enum(['approved', 'changes_requested']),
@@ -332,17 +336,18 @@ tasksRouter.post('/:id/approvals', async (req: AuthedRequest, res, next) => {
     if (!parsed.success) {
       throw badRequest('invalid_input', 'An approval needs a decision and a comment');
     }
-    refuseWorkshop(await getTask(req.auth!.userId, String(req.params.id)));
-    const approval = await recordApproval(req.auth!.userId, String(req.params.id), parsed.data);
+    const { ownerId, actorId, task } = accessOf(req);
+    refuseWorkshop(task!);
+    const approval = await recordApproval(ownerId, task!.id, parsed.data, actorId);
     res.status(201).json({ approval });
   } catch (error) {
     next(error);
   }
 });
 
-tasksRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+tasksRouter.delete('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
-    await deleteTask(req.auth!.userId, String(req.params.id));
+    await deleteTask(accessOf(req).ownerId, String(req.params.id));
     res.json({ ok: true });
   } catch (error) {
     next(error);

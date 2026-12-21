@@ -59,7 +59,7 @@ async function approve(taskId: string): Promise<void> {
   const approval = await recordApproval(userId, taskId, {
     decision: 'approved',
     body: 'Verified against the captured change set.',
-  });
+  }, userId);
   expect(approval.changeSnapshotId).not.toBeNull();
   expect(approval.fingerprint).toMatch(/^[0-9a-f]{64}$/);
 }

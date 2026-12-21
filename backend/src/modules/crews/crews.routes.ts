@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { badRequest } from '../../http/errors';
+import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { createCrew, deleteCrew, getCrew, listCrews, MAX_CREW_MEMBERS, updateCrew } from './crews.service';
 
@@ -29,7 +30,7 @@ function parseOr400<T>(schema: z.ZodType<T>, body: unknown): T {
   return parsed.data;
 }
 
-crewsRouter.get('/', async (req: AuthedRequest, res, next) => {
+crewsRouter.get('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ crews: await listCrews(req.auth!.userId) });
   } catch (error) {
@@ -37,7 +38,7 @@ crewsRouter.get('/', async (req: AuthedRequest, res, next) => {
   }
 });
 
-crewsRouter.post('/', async (req: AuthedRequest, res, next) => {
+crewsRouter.post('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     const input = parseOr400(createSchema, req.body);
     res.status(201).json({ crew: await createCrew(req.auth!.userId, input) });
@@ -46,7 +47,7 @@ crewsRouter.post('/', async (req: AuthedRequest, res, next) => {
   }
 });
 
-crewsRouter.get('/:id', async (req: AuthedRequest, res, next) => {
+crewsRouter.get('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ crew: await getCrew(req.auth!.userId, String(req.params.id)) });
   } catch (error) {
@@ -54,7 +55,7 @@ crewsRouter.get('/:id', async (req: AuthedRequest, res, next) => {
   }
 });
 
-crewsRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
+crewsRouter.patch('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     const input = parseOr400(updateSchema, req.body);
     res.json({ crew: await updateCrew(req.auth!.userId, String(req.params.id), input) });
@@ -63,7 +64,7 @@ crewsRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
   }
 });
 
-crewsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+crewsRouter.delete('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     await deleteCrew(req.auth!.userId, String(req.params.id));
     res.json({ ok: true });

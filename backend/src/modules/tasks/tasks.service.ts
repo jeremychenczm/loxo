@@ -10,6 +10,7 @@ import {
   type TaskStatus,
 } from '../../db/schema';
 import { badRequest, conflict, HttpError, notFound } from '../../http/errors';
+import { viewableTask } from '../access/access.service';
 import { findRepository, hasActiveWorkspaces } from '../code-workspaces/workspace.service';
 import { getCrew } from '../crews/crews.service';
 import { isTransitionAllowed, TERMINAL_STATUSES } from './task-transitions';
@@ -157,11 +158,17 @@ export function isWorkshop(task: Pick<Task, 'playbook'>): boolean {
   return task.playbook !== 'legacy';
 }
 
-export async function createTask(userId: string, input: CreateTaskInput): Promise<Task> {
+/**
+ * Creates a task in the scope of `userId` (the repository owner, or the
+ * creator for a task outside any repository): it draws that scope's number
+ * and board position. `actorId` is the person creating it, whose crew it may
+ * copy.
+ */
+export async function createTask(userId: string, input: CreateTaskInput, actorId: string): Promise<Task> {
   if (input.repositoryId) await assertOwnedRepository(userId, input.repositoryId);
 
   const requested = input.crewId
-    ? await crewRoster(userId, input.crewId)
+    ? await crewRoster(actorId, input.crewId)
     : (input.memberAgentIds ?? []);
   const { roster, leadAgentId } = await resolveRoster(
     userId,
@@ -184,7 +191,7 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
       .insert(tasks)
       .values({
         userId,
-        createdBy: userId,
+        createdBy: actorId,
         repositoryId: input.repositoryId ?? null,
         number: counter!.value,
         title: input.title,
@@ -199,11 +206,12 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
   });
 }
 
+/** Tasks the person may view, newest first. */
 export async function listTasks(
-  userId: string,
+  actorId: string,
   filter: { repositoryId?: string; status?: TaskStatus; leadAgentId?: string }
 ): Promise<Task[]> {
-  const conditions = [eq(tasks.userId, userId)];
+  const conditions = [viewableTask(actorId)];
   if (filter.repositoryId) conditions.push(eq(tasks.repositoryId, filter.repositoryId));
   if (filter.status) conditions.push(eq(tasks.status, filter.status));
   if (filter.leadAgentId) conditions.push(eq(tasks.leadAgentId, filter.leadAgentId));
@@ -216,10 +224,10 @@ export async function listTasks(
 
 /** Kanban payload: every status bucket present, cards ordered by boardOrder. */
 export async function getBoard(
-  userId: string,
+  actorId: string,
   repositoryId?: string
 ): Promise<Record<TaskStatus, TaskView[]>> {
-  const conditions = [eq(tasks.userId, userId)];
+  const conditions = [viewableTask(actorId)];
   if (repositoryId) conditions.push(eq(tasks.repositoryId, repositoryId));
   const rows = await toTaskViews(
     await db

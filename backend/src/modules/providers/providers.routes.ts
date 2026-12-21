@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { badRequest } from '../../http/errors';
+import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import {
   createProvider,
@@ -25,7 +26,7 @@ const updateSchema = createSchema.partial();
 export const providersRouter = Router();
 providersRouter.use(requireAuth);
 
-providersRouter.get('/', async (req: AuthedRequest, res, next) => {
+providersRouter.get('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ providers: await listProviders(req.auth!.userId) });
   } catch (error) {
@@ -34,7 +35,7 @@ providersRouter.get('/', async (req: AuthedRequest, res, next) => {
 });
 
 // Registered before /:id so "runtime-health" is not parsed as an id.
-providersRouter.get('/runtime-health', async (req: AuthedRequest, res, next) => {
+providersRouter.get('/runtime-health', guard, async (req: AuthedRequest, res, next) => {
   try {
     res.json({ health: await getRuntimeHealth(req.auth!.userId) });
   } catch (error) {
@@ -42,7 +43,7 @@ providersRouter.get('/runtime-health', async (req: AuthedRequest, res, next) => 
   }
 });
 
-providersRouter.post('/', async (req: AuthedRequest, res, next) => {
+providersRouter.post('/', guard, async (req: AuthedRequest, res, next) => {
   try {
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -54,7 +55,7 @@ providersRouter.post('/', async (req: AuthedRequest, res, next) => {
   }
 });
 
-providersRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
+providersRouter.patch('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     const parsed = updateSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -68,7 +69,7 @@ providersRouter.patch('/:id', async (req: AuthedRequest, res, next) => {
   }
 });
 
-providersRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+providersRouter.delete('/:id', guard, async (req: AuthedRequest, res, next) => {
   try {
     await deleteProvider(req.auth!.userId, String(req.params.id));
     res.json({ ok: true });

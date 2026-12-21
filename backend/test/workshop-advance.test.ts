@@ -8,6 +8,7 @@ import {
   humanRequests,
   phaseTransitions,
   repositories,
+  repositoryMembers,
   runs,
   taskMembers,
   tasks,
@@ -71,6 +72,13 @@ async function report(dispatchId: string, body: Record<string, unknown> = { ok: 
   await db.update(dispatches).set({ status: 'reported', endedAt: new Date() }).where(eq(dispatches.id, dispatchId));
 }
 
+/** A repository row with its owner member, as registration writes them; the path is never read. */
+async function bareRepository(name: string, rootPath: string, fingerprint: string) {
+  const [repo] = await db.insert(repositories).values({ userId, name, rootPath, fingerprint }).returning();
+  await db.insert(repositoryMembers).values({ repositoryId: repo!.id, userId, role: 'owner' });
+  return [repo];
+}
+
 async function flag(taskId: string): Promise<void> {
   await db.update(tasks).set({ advancePending: true }).where(eq(tasks.id, taskId));
 }
@@ -117,10 +125,7 @@ describe('starting a workshop', () => {
     expect((await request(app).post(`/api/tasks/${crowdedSolo}/start`).set(auth())).body).toMatchObject({
       code: 'invalid_roster',
     });
-    const [repo] = await db
-      .insert(repositories)
-      .values({ userId, name: 'r', rootPath: '/tmp/r', fingerprint: 'f' })
-      .returning();
+    const [repo] = await bareRepository('r', '/tmp/r', 'f');
     const bound = await newWorkshop('build');
     await db.update(tasks).set({ repositoryId: repo!.id }).where(eq(tasks.id, bound));
     expect((await request(app).post(`/api/tasks/${bound}/start`).set(auth())).body).toMatchObject({
@@ -223,10 +228,7 @@ describe('advancing', () => {
 
   it('asks a person after three failed advances and stops when told to', async () => {
     const id = await newWorkshop();
-    const [repo] = await db
-      .insert(repositories)
-      .values({ userId, name: 'broken', rootPath: '/tmp/broken', fingerprint: 'g' })
-      .returning();
+    const [repo] = await bareRepository('broken', '/tmp/broken', 'g');
     // Brief on a repository without a frozen base commit cannot prepare worktrees: every advance fails.
     await db
       .update(tasks)
@@ -278,10 +280,7 @@ describe('advancing', () => {
 
   it('retries after an engine_error answer of retry, counting failures from zero', async () => {
     const id = await newWorkshop();
-    const [repo] = await db
-      .insert(repositories)
-      .values({ userId, name: 'broken-2', rootPath: '/tmp/broken-2', fingerprint: 'h' })
-      .returning();
+    const [repo] = await bareRepository('broken-2', '/tmp/broken-2', 'h');
     await db
       .update(tasks)
       .set({ phase: 'brief', repositoryId: repo!.id, advancePending: true })

@@ -816,7 +816,7 @@ export async function finalizeTaskWorkspace(
   let repository = await findRepository(userId, workspace.repositoryId);
   if (!repository) throw conflict('repository_removed', 'The task repository was removed');
 
-  const approval = await latestApproval(userId, taskId);
+  const approval = await latestApproval(taskId);
   if (!approval?.fingerprint) {
     throw conflict('approval_required', 'A human approval bound to a change snapshot is required');
   }
@@ -1043,18 +1043,17 @@ export async function abandonTaskWorkspace(
   return { workspace: updated, taskStatus };
 }
 
-/** The newest approving decision; only people record approvals. */
-async function latestApproval(
-  userId: string,
-  taskId: string
-): Promise<{ id: string; fingerprint: string | null } | null> {
+/**
+ * The newest approving decision, by anyone. Only people record approvals,
+ * and the person merging need not be the one who approved.
+ */
+async function latestApproval(taskId: string): Promise<{ id: string; fingerprint: string | null } | null> {
   const [row] = await db
     .select({ id: approvals.id, fingerprint: approvals.fingerprint })
     .from(approvals)
     .where(
       and(
         eq(approvals.taskId, taskId),
-        eq(approvals.userId, userId),
         eq(approvals.decision, 'approved')
       )
     )

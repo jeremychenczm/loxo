@@ -4,7 +4,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { HttpError } from '../../http/errors';
 import { explorationShape, planReviewShape, planShape, signOffShape, triageShape, verificationShape } from '../workshop/reports';
-import { describeTool, toolsForRun } from './names';
+import { authorizeTool } from '../access/access.service';
+import { describeTool, toolsForRun, type ControlPlaneTool } from './names';
 import {
   askBlocker,
   commentOnTask,
@@ -23,9 +24,13 @@ function text(payload: unknown): ToolResult {
   };
 }
 
-/** Domain rejections (illegal transition, bad input) surface as tool errors, not protocol errors. */
-async function guarded(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+/**
+ * Every call passes the access policy for its tool first. Domain rejections
+ * (illegal transition, bad input) surface as tool errors, not protocol errors.
+ */
+async function guarded(ctx: RunToolContext, tool: ControlPlaneTool, fn: () => Promise<ToolResult>): Promise<ToolResult> {
   try {
+    authorizeTool(ctx.run, ctx.phase ?? null, tool);
     return await fn();
   } catch (error) {
     if (error instanceof HttpError) {
@@ -45,12 +50,12 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
     switch (tool) {
       case 'get_task':
         server.registerTool(tool, { description, inputSchema: {} }, async () =>
-          guarded(async () => text(await getTaskSnapshot(ctx)))
+          guarded(ctx, tool, async () => text(await getTaskSnapshot(ctx)))
         );
         break;
       case 'comment_on_task':
         server.registerTool(tool, { description, inputSchema: { body: z.string().min(1).max(20000) } }, async ({ body }) =>
-          guarded(async () => {
+          guarded(ctx, tool, async () => {
             await commentOnTask(ctx, body);
             return text('Comment posted');
           })
@@ -58,7 +63,7 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
         break;
       case 'ask_blocker':
         server.registerTool(tool, { description, inputSchema: { question: z.string().min(1).max(4000) } }, async ({ question }) =>
-          guarded(async () => {
+          guarded(ctx, tool, async () => {
             const task = await askBlocker(ctx, question);
             return text({ status: task.status });
           })
@@ -69,7 +74,7 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
           tool,
           { description, inputSchema: { summary: z.string().min(1).max(20000), outcome: z.enum(['done', 'blocked']).optional() } },
           async ({ summary, outcome }) =>
-            guarded(async () => {
+            guarded(ctx, tool, async () => {
               const task = await submitResult(ctx, summary, outcome);
               return text({ status: task.status });
             })
@@ -77,32 +82,32 @@ function buildControlPlaneServer(ctx: RunToolContext): McpServer {
         break;
       case 'submit_exploration':
         server.registerTool(tool, { description, inputSchema: explorationShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
       case 'submit_plan':
         server.registerTool(tool, { description, inputSchema: planShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
       case 'submit_plan_review':
         server.registerTool(tool, { description, inputSchema: planReviewShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
       case 'submit_verification':
         server.registerTool(tool, { description, inputSchema: verificationShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
       case 'submit_triage':
         server.registerTool(tool, { description, inputSchema: triageShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
       case 'submit_sign_off':
         server.registerTool(tool, { description, inputSchema: signOffShape }, async (args) =>
-          guarded(async () => text(await submitDispatchReport(ctx, tool, args)))
+          guarded(ctx, tool, async () => text(await submitDispatchReport(ctx, tool, args)))
         );
         break;
     }

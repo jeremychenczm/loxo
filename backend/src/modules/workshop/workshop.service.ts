@@ -12,9 +12,9 @@ import { liveRoster } from './state';
  * Starts a workshop: checks the roster against the playbook, resolves the
  * base commit of a repository (outside the transaction), freezes the
  * snapshot, enters Brief, and advances once so the first work goes out with
- * the response.
+ * the response. `userId` is the task's scope owner; `actorId` started it.
  */
-export async function startWorkshop(userId: string, taskId: string): Promise<Task> {
+export async function startWorkshop(userId: string, taskId: string, actorId: string): Promise<Task> {
   const [peek] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)));
   let base: FrozenRepository = { ref: null, commit: null };
   if (peek?.repositoryId && peek.playbook !== 'legacy' && peek.phase === null) {
@@ -52,7 +52,7 @@ export async function startWorkshop(userId: string, taskId: string): Promise<Tas
       throw badRequest('no_lead', 'Choose a lead from the members first');
     }
     await freezeSnapshot(tx, task, base);
-    await moveToPhase(tx, task, null, 'brief', 0, 0, { startedBy: userId });
+    await moveToPhase(tx, task, null, 'brief', 0, 0, { startedBy: actorId });
     await tx.update(tasks).set({ advancePending: true }).where(eq(tasks.id, task.id));
   });
   await advanceTask(taskId);
@@ -60,8 +60,8 @@ export async function startWorkshop(userId: string, taskId: string): Promise<Tas
   return task!;
 }
 
-/** Stops a workshop that is under way, at a person's word; its running members are told to stop. */
-export async function stopWorkshop(userId: string, taskId: string): Promise<Task> {
+/** Stops a workshop that is under way at `actorId`'s word; its running members are told to stop. */
+export async function stopWorkshop(userId: string, taskId: string, actorId: string): Promise<Task> {
   await db.transaction(async (tx) => {
     const [task] = await tx
       .select()
@@ -72,7 +72,7 @@ export async function stopWorkshop(userId: string, taskId: string): Promise<Task
     if (task.playbook === 'legacy') throw conflict('not_a_workshop', 'This task is not a workshop');
     if (task.phase === null) throw conflict('workshop_not_started', 'This workshop has not started');
     if (task.phase === 'done' || task.phase === 'stopped') throw conflict('workshop_finished', 'This workshop has already ended');
-    await stopWorkshopWithin(tx, task, { stoppedBy: userId });
+    await stopWorkshopWithin(tx, task, { stoppedBy: actorId });
     await tx.update(tasks).set({ advancePending: true }).where(eq(tasks.id, task.id));
   });
   await advanceTask(taskId);

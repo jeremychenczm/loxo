@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import { db, type Executor } from '../../db/client';
 import {
   agents,
@@ -14,7 +14,7 @@ import {
   type Task,
   type WorkshopPhase,
 } from '../../db/schema';
-import { badRequest, forbidden, notFound } from '../../http/errors';
+import { badRequest, forbidden, HttpError, notFound } from '../../http/errors';
 import { toolsForRun, type ControlPlaneTool } from '../control-plane/names';
 import {
   CONTROL_PLANE_TOOL_RULES,
@@ -147,6 +147,45 @@ export async function authorizeRequest(
   if ('agentOwner' in requirement) standing.agentOwnerId = await agentOwnerOf(request.runId, ex);
   if (!meets(requirement, standing, actorId)) refuse(`answer ${choice} on this request`, standing.role);
   return { request, task, role: standing.role, repository: standing.repository };
+}
+
+/** A run is visible to anyone who can view its task, and always to the owner of its agent. */
+export async function authorizeRun(actorId: string, runId: string, ex: Executor = db): Promise<Run> {
+  const [row] = await ex
+    .select({ run: runs, agentOwnerId: agents.userId })
+    .from(runs)
+    .leftJoin(agents, eq(agents.id, runs.agentId))
+    .where(eq(runs.id, runId))
+    .limit(1);
+  if (!row) throw notFound('Run not found');
+  if (row.agentOwnerId === actorId) return row.run;
+  if (!row.run.taskId) {
+    if (row.run.userId === actorId) return row.run;
+    throw notFound('Run not found');
+  }
+  try {
+    await authorizeTask(actorId, row.run.taskId, 'view', ex);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) throw notFound('Run not found');
+    throw error;
+  }
+  return row.run;
+}
+
+/** Repositories the person belongs to, in any role. */
+export function memberRepositoryIds(actorId: string, ex: Executor = db) {
+  return ex
+    .select({ id: repositoryMembers.repositoryId })
+    .from(repositoryMembers)
+    .where(eq(repositoryMembers.userId, actorId));
+}
+
+/** Tasks the person may view: those on repositories they belong to, and their own tasks outside any repository. */
+export function viewableTask(actorId: string, ex: Executor = db): SQL {
+  return or(
+    inArray(tasks.repositoryId, memberRepositoryIds(actorId, ex)),
+    and(isNull(tasks.repositoryId), eq(tasks.userId, actorId))
+  )!;
 }
 
 async function agentOwnerOf(runId: string | null, ex: Executor): Promise<string | null> {

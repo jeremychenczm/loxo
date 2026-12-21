@@ -268,7 +268,7 @@ describe('review binding and lifecycle guards', () => {
     const approval = await recordApproval(userId, task.id, {
       decision: 'approved',
       body: 'Looks correct against the captured diff.',
-    });
+    }, userId);
     expect(approval.changeSnapshotId).not.toBeNull();
 
     const after = await request(app).get(`/api/tasks/${task.id}`).set(auth());
@@ -303,7 +303,7 @@ describe('review binding and lifecycle guards', () => {
     const approval = await recordApproval(userId, task.id, {
       decision: 'approved',
       body: 'Ship it.',
-    });
+    }, userId);
     expect(approval.changeSnapshotId).toBeNull();
 
     const after = await request(app).get(`/api/tasks/${task.id}`).set(auth());
