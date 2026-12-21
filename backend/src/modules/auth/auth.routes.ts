@@ -4,13 +4,15 @@ import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { badRequest, notFound } from '../../http/errors';
 import { authenticateUser, getUserById, registerUser } from './auth.service';
-import { completeOperatorSetup } from './operator.service';
+import { config, type RepositorySource } from '../../config';
+import { completeOperatorSetup, operatorExists } from './operator.service';
 import { issueToken } from './tokens';
 
 const registerSchema = z.object({
   email: z.string().email(),
   username: z.string().min(3).max(32),
   password: z.string().min(8).max(128),
+  inviteToken: z.string().max(200).optional(),
 });
 
 const loginSchema = z.object({
@@ -26,6 +28,8 @@ const setupSchema = z.object({
 });
 
 export const authRouter = Router();
+
+const SOURCE_ORDER: readonly RepositorySource[] = ['github', 'directory'];
 
 authRouter.post('/register', guard, async (req, res, next) => {
   try {
@@ -62,6 +66,21 @@ authRouter.post('/setup', guard, async (req, res, next) => {
     }
     const { user, created } = await completeOperatorSetup(parsed.data);
     res.status(created ? 201 : 200).json({ user, token: issueToken({ sub: user.id, email: user.email }) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Server settings the sign-up, setup and repository pages adapt to. */
+authRouter.get('/server', guard, async (_req, res, next) => {
+  try {
+    const sources = config.repositorySources();
+    res.json({
+      signup: config.signup(),
+      operatorExists: await operatorExists(),
+      repositorySources: SOURCE_ORDER.filter((source) => sources.has(source)),
+      repositoryCreators: config.repositoryCreators(),
+    });
   } catch (error) {
     next(error);
   }

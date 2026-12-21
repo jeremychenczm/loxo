@@ -316,8 +316,8 @@ describe('websocket frames', () => {
 });
 
 /**
- * Member and invite routes: who gets past the guard, per the plan's role
- * table. The finer limits (role caps, the owner, oneself) are
+ * Member, invite and server-settings routes: who gets past the guard, per the
+ * plan's role table. The finer limits (role caps, the owner, oneself) are
  * covered over HTTP in team-members and team-invites.
  */
 const MEMBERSHIP_ROUTES: Record<string, Who[] | 'public' | 'signed_in'> = {
@@ -330,9 +330,10 @@ const MEMBERSHIP_ROUTES: Record<string, Who[] | 'public' | 'signed_in'> = {
   'DELETE /api/repositories/:id/invites/:inviteId': AT_LEAST.admin!,
   'GET /api/invites/:token': 'public',
   'POST /api/invites/:token/accept': 'signed_in',
+  'GET /auth/server': 'public',
 };
 
-describe('member and invite routes', () => {
+describe('member, invite and server-settings routes', () => {
   for (const [route, allowed] of Object.entries(MEMBERSHIP_ROUTES)) {
     it(`${route}: ${Array.isArray(allowed) ? allowed.join(', ') : allowed}`, async () => {
       const rule = ROUTE_RULES[route];

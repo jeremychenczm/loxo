@@ -130,6 +130,8 @@ export const ROUTE_RULES: Readonly<Record<string, RouteRule>> = {
   'POST /auth/register': { access: 'public' },
   'POST /auth/login': { access: 'public' },
   'POST /auth/setup': { access: 'public' },
+  // Sign-up and invite pages read these settings before anyone signs in.
+  'GET /auth/server': { access: 'public' },
   'GET /auth/me': self,
 
   'GET /api/providers': self,

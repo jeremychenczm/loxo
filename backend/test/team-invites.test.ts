@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client';
 import { repositories, repositoryInvites, repositoryMembers, users, type RepositoryRole } from '../src/db/schema';
 import { createApp } from '../src/http/app';
@@ -9,8 +9,9 @@ import { issueToken } from '../src/modules/auth/tokens';
 
 /**
  * Invite links over HTTP: creating, listing and revoking them, the public
- * preview, joining, and the race between joining and revoking. Jeremy owns
- * the repository, Ada administers it, Mia maintains, Maya writes, Priya reads.
+ * preview, joining, the race between joining and revoking, invite-only
+ * sign-up and the server settings the sign-up page reads. Jeremy owns the
+ * repository, Ada administers it, Mia maintains, Maya writes, Priya reads.
  */
 
 const app = createApp();
@@ -37,6 +38,9 @@ const id = {} as Record<Who, string>;
 const token = {} as Record<Who, string>;
 let repositoryId = '';
 let otherRepositoryId = '';
+
+const SETTINGS = ['LOXO_SIGNUP', 'LOXO_REPOSITORY_SOURCES', 'LOXO_REPOSITORY_CREATORS'] as const;
+const saved = Object.fromEntries(SETTINGS.map((key) => [key, process.env[key]]));
 
 const as = (who: Who | { token: string }) => ({
   Authorization: `Bearer ${typeof who === 'string' ? token[who] : who.token}`,
@@ -114,6 +118,13 @@ beforeEach(async () => {
       addedBy: id.owner,
     }))
   );
+});
+
+afterEach(() => {
+  for (const key of SETTINGS) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  }
 });
 
 afterAll(async () => {
@@ -359,5 +370,74 @@ describe('joining and revoking at the same time', () => {
     }
     expect(outcomes.joined).toBeGreaterThan(0);
     expect(outcomes.refused).toBeGreaterThan(0);
+  });
+});
+
+describe('invite-only sign-up', () => {
+  const signUp = (name: string, inviteToken?: string) =>
+    request(app)
+      .post('/auth/register')
+      .send({ email: `${name}@signup.test`, username: name, password: 'a-strong-password', ...(inviteToken === undefined ? {} : { inviteToken }) });
+
+  it('opens an account only for someone holding a link that still works, without joining', { timeout: T }, async () => {
+    process.env.LOXO_SIGNUP = 'invite';
+    expectError(await signUp('nolink'), 403, 'signup_closed');
+    expectError(await signUp('badlink', 'not-a-real-link'), 403, 'signup_closed');
+
+    const expired = await invite('write');
+    await expire(expired.id);
+    expectError(await signUp('latelink', expired.token), 403, 'signup_closed');
+
+    const revoked = await invite('write');
+    await request(app).delete(`${invitesPath()}/${revoked.id}`).set(as('owner'));
+    expectError(await signUp('revokedlink', revoked.token), 403, 'signup_closed');
+    expect(await db.select().from(users).where(eq(users.username, 'latelink'))).toEqual([]);
+
+    const valid = await invite('write');
+    const res = await signUp('withlink', valid.token);
+    expect(res.status).toBe(201);
+    expect(await membership(res.body.user.id)).toBeNull();
+    const joined = await accept(valid.token, { token: res.body.token });
+    expect(joined.body).toEqual({ repositoryId, role: 'write', alreadyMember: false });
+  });
+
+  it('ignores the link when sign-up is open', { timeout: T }, async () => {
+    process.env.LOXO_SIGNUP = 'open';
+    const res = await signUp('openlink', 'not-a-real-link');
+    expect(res.status).toBe(201);
+    expect(await membership(res.body.user.id)).toBeNull();
+  });
+});
+
+describe('server settings', () => {
+  it('reports sign-up, operator, repository sources and creators as configured', { timeout: T }, async () => {
+    await db.update(users).set({ isOperator: false }).where(eq(users.isOperator, true));
+    process.env.LOXO_SIGNUP = 'open';
+    process.env.LOXO_REPOSITORY_SOURCES = 'directory,github';
+    process.env.LOXO_REPOSITORY_CREATORS = 'all';
+    const first = await request(app).get('/auth/server');
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({
+      signup: 'open',
+      operatorExists: false,
+      repositorySources: ['github', 'directory'],
+      repositoryCreators: 'all',
+    });
+
+    process.env.LOXO_SIGNUP = 'invite';
+    delete process.env.LOXO_REPOSITORY_SOURCES;
+    delete process.env.LOXO_REPOSITORY_CREATORS;
+    await db.update(users).set({ isOperator: true }).where(eq(users.id, id.owner));
+    try {
+      const second = await request(app).get('/auth/server');
+      expect(second.body).toEqual({
+        signup: 'invite',
+        operatorExists: true,
+        repositorySources: ['github'],
+        repositoryCreators: 'operator',
+      });
+    } finally {
+      await db.update(users).set({ isOperator: false }).where(eq(users.id, id.owner));
+    }
   });
 });

@@ -11,7 +11,7 @@ function hashSetupToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-async function operatorExists(): Promise<boolean> {
+export async function operatorExists(): Promise<boolean> {
   const [row] = await db.select({ id: users.id }).from(users).where(eq(users.isOperator, true)).limit(1);
   return Boolean(row);
 }
