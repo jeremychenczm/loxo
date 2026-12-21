@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { checkDraft, checkDraftErrors, checksFromDrafts, repositoryHealth, sameChecks } from './repositories';
+import {
+  checkDraft,
+  checkDraftErrors,
+  checkGithubUrl,
+  checksFromDrafts,
+  remoteHref,
+  repoNameFromGithubUrl,
+  repositoryHealth,
+  repositoryOrigin,
+  sameChecks,
+} from './repositories';
 
 describe('repositoryHealth', () => {
   it('reports the checked-out branch and whether the tree is clean', () => {
@@ -53,5 +63,67 @@ describe('check drafts', () => {
     expect(errors[fraction.key]).toEqual({ timeout: '1 to 3600 seconds' });
     expect(checkDraftErrors([{ ...first, timeout: '3600' }])).toEqual({});
     expect(checkDraftErrors([{ ...first, timeout: '3601' }])[first.key]).toEqual({ timeout: '1 to 3600 seconds' });
+  });
+});
+
+describe('checkGithubUrl', () => {
+  it('accepts a repository address with or without .git', () => {
+    expect(checkGithubUrl('https://github.com/acme/ledger-api')).toEqual({
+      ok: true,
+      url: 'https://github.com/acme/ledger-api',
+      owner: 'acme',
+      name: 'ledger-api',
+    });
+    expect(checkGithubUrl('https://github.com/acme/ledger.api.git')).toMatchObject({ ok: true, name: 'ledger.api' });
+  });
+
+  it('trims spaces and a trailing slash and lowercases the host', () => {
+    expect(checkGithubUrl('  https://GitHub.com/acme/app/  ')).toMatchObject({
+      ok: true,
+      url: 'https://github.com/acme/app',
+    });
+  });
+
+  it('stays quiet while the field is empty', () => {
+    expect(checkGithubUrl('   ')).toEqual({ ok: false, problem: null });
+  });
+
+  it.each([
+    ['git@github.com:acme/app.git', /SSH addresses/],
+    ['ssh://git@github.com/acme/app', /SSH addresses/],
+    ['http://github.com/acme/app', /https address/],
+    ['https://gitlab.com/acme/app', /Only GitHub/],
+    ['file:///srv/repos/app', /Only GitHub/],
+    ['github.com/acme/app', /Only GitHub/],
+    ['https://github.com/acme', /without extra parts/],
+    ['https://github.com/acme/app/tree/main', /without extra parts/],
+    ['https://github.com/acme/app?tab=readme', /without extra parts/],
+    ['https://github.com/acme/.git', /without extra parts/],
+    ['https://github.com/acme/..', /without extra parts/],
+    ['https://user:secret@github.com/acme/app', /Only GitHub/],
+  ])('refuses %s', (url, problem) => {
+    const check = checkGithubUrl(url);
+    expect(check.ok).toBe(false);
+    expect(check.ok ? '' : check.problem).toMatch(problem);
+  });
+
+  it('prefills the name from a valid address only', () => {
+    expect(repoNameFromGithubUrl('https://github.com/acme/recipe-app.git')).toBe('recipe-app');
+    expect(repoNameFromGithubUrl('https://github.com/acme')).toBeNull();
+  });
+});
+
+describe('repository origin', () => {
+  it('shows a cloned repository by its GitHub address', () => {
+    const cloned = { source: 'github' as const, remoteUrl: 'https://github.com/acme/app.git', rootPath: '/srv/loxo/repos/r1' };
+    expect(repositoryOrigin(cloned)).toBe('github.com/acme/app');
+    expect(remoteHref(cloned)).toBe('https://github.com/acme/app.git');
+  });
+
+  it('shows a registered directory by its path and links nowhere', () => {
+    const directory = { source: 'directory' as const, remoteUrl: null, rootPath: '/home/me/code/app' };
+    expect(repositoryOrigin(directory)).toBe('/home/me/code/app');
+    expect(remoteHref(directory)).toBeNull();
+    expect(remoteHref({ remoteUrl: 'javascript:alert(1)' })).toBeNull();
   });
 });

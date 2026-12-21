@@ -27,6 +27,7 @@ export function NewRepositoryPage() {
     setError('');
     try {
       const repository = await createRepository({
+        source: 'directory',
         rootPath: rootPath.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
         defaultBranch: defaultBranch.trim() || 'main',

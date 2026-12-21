@@ -1,4 +1,6 @@
 import { apiFetch } from './api';
+import type { RepositoryRole } from './members';
+import type { RepositorySource } from './server';
 
 export interface RepositoryCheck {
   name: string;
@@ -9,7 +11,13 @@ export interface RepositoryCheck {
 export interface Repository {
   id: string;
   name: string;
+  /** Where the server keeps the checkout. */
   rootPath: string;
+  source: RepositorySource;
+  remoteUrl: string | null;
+  hasRemoteToken: boolean;
+  /** The viewer's own role. */
+  role: RepositoryRole;
   defaultBranch: string;
   setupCommand: string | null;
   checks: RepositoryCheck[];
@@ -37,7 +45,23 @@ export const fetchRepositories = () => apiFetch<{ repositories: Repository[] }>(
 export const fetchRepository = (id: string) =>
   apiFetch<{ repository: Repository }>(`/api/repositories/${id}`).then((r) => r.repository);
 
-export const createRepository = (input: { rootPath: string; name?: string; defaultBranch?: string }) =>
+export interface CloneRepositoryInput {
+  source: 'github';
+  url: string;
+  token?: string;
+  name?: string;
+  defaultBranch?: string;
+  ownerEmail?: string;
+}
+
+export interface RegisterDirectoryInput {
+  source: 'directory';
+  rootPath: string;
+  name?: string;
+  defaultBranch?: string;
+}
+
+export const createRepository = (input: CloneRepositoryInput | RegisterDirectoryInput) =>
   apiFetch<{ repository: Repository }>('/api/repositories', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -64,6 +88,57 @@ export function repositoryHealth(inspection: RepositoryInspection): RepositoryHe
   if (inspection.sameRepository === false) return { tone: 'bad', text: 'A different repository now lives at this path' };
   const branch = inspection.currentBranch ? `On ${inspection.currentBranch}` : 'Detached HEAD';
   return inspection.dirty ? { tone: 'warn', text: `${branch}, uncommitted changes` } : { tone: 'ok', text: `${branch}, clean` };
+}
+
+export type GithubUrlCheck =
+  | { ok: true; url: string; owner: string; name: string }
+  /** `problem` is null while the field is empty. */
+  | { ok: false; problem: string | null };
+
+const GITHUB_EXAMPLE = 'https://github.com/owner/name';
+const GITHUB_REPOSITORY = /^https:\/\/github\.com\/([a-z0-9](?:[a-z0-9-]{0,38}))\/([a-z0-9._-]{1,100})$/i;
+
+/**
+ * Client-side check of a clone address before it goes to the server, which
+ * accepts only `https://github.com/<owner>/<repo>` with an optional `.git`.
+ * A trailing slash is dropped and the host is lowercased.
+ */
+export function checkGithubUrl(input: string): GithubUrlCheck {
+  const text = input.trim().replace(/\/$/, '');
+  if (!text) return { ok: false, problem: null };
+  if (/^(git@|ssh:\/\/)/i.test(text)) {
+    return { ok: false, problem: `SSH addresses are not supported. Use the https address, like ${GITHUB_EXAMPLE}.` };
+  }
+  if (/^http:\/\//i.test(text)) return { ok: false, problem: `Use the https address, like ${GITHUB_EXAMPLE}.` };
+  const match = GITHUB_REPOSITORY.exec(text);
+  const repo = match?.[2] ?? '';
+  const name = repo.replace(/\.git$/i, '');
+  if (!match || !name || /^\.+$/.test(name)) {
+    return /^https:\/\/github\.com\//i.test(text)
+      ? { ok: false, problem: `Use the repository's own address, like ${GITHUB_EXAMPLE}, without extra parts.` }
+      : { ok: false, problem: `Only GitHub repositories can be cloned. Enter an address like ${GITHUB_EXAMPLE}.` };
+  }
+  return { ok: true, url: `https://github.com/${match[1]}/${repo}`, owner: match[1]!, name };
+}
+
+/** The repository name a clone address implies, for prefilling the Name field. */
+export function repoNameFromGithubUrl(input: string): string | null {
+  const check = checkGithubUrl(input);
+  return check.ok ? check.name : null;
+}
+
+/** "github.com/owner/name" for a cloned repository; the server path for a registered directory. */
+export function repositoryOrigin(repository: Pick<Repository, 'source' | 'remoteUrl' | 'rootPath'>): string {
+  if (repository.source === 'github' && repository.remoteUrl) {
+    return repository.remoteUrl.replace(/^https:\/\//i, '').replace(/\.git$/i, '');
+  }
+  return repository.rootPath;
+}
+
+/** The remote as a link target, only when it is a plain https address. */
+export function remoteHref(repository: Pick<Repository, 'remoteUrl'>): string | null {
+  const url = repository.remoteUrl;
+  return url && /^https:\/\/[^\s@]+$/i.test(url) ? url : null;
 }
 
 export const MAX_CHECKS = 20;
