@@ -444,6 +444,11 @@ describe('remote address rules', () => {
       expect({ url, status: res.status, code: res.body.code }).toEqual({ url, status: 400, code: 'invalid_url' });
       expect(res.body.message).toBeTruthy();
     }
+    const credentials = await clone({ url: 'https://user:secret@github.com/acme/app' });
+    expect(credentials.body.message).toMatch(/credentials/);
+    expect(JSON.stringify(credentials.body)).not.toContain('secret');
+    expect((await clone({ url: 'https://github.com/acme/app?ref=main' })).body.message).toMatch(/query or fragment/);
+    expect((await clone({ url: 'ssh://git@github.com/acme/app.git' })).body.message).toMatch(/ssh:\/\/ addresses are not supported/);
     expect(cloneDirectories()).toEqual(before);
   });
 
