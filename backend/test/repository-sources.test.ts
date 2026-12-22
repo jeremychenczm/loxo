@@ -340,9 +340,12 @@ describe('cloning a GitHub repository', () => {
   it('refuses a remote already on the server, also when two clones race', { timeout: T }, async () => {
     const url = await remote('dup.git');
     expect((await clone({ url })).status).toBe(201);
+    const requestsBefore = server.authorizations.length;
     const again = await clone({ url: `${url}/`, token: TOKEN });
     expect(again.status).toBe(409);
     expect(again.body.code).toBe('repository_exists');
+    // Refused before any clone work: the remote is never contacted.
+    expect(server.authorizations.length).toBe(requestsBefore);
 
     const raced = await remote('race.git');
     const before = cloneDirectories();
