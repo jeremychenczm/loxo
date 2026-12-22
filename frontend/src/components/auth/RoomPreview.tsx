@@ -67,11 +67,19 @@ function PackageRow({ name, owner, agent, status }: { name: string; owner: strin
   );
 }
 
-/** The signed-out pages' right half: a sample task room. Decoration only. */
+/** The signed-out pages' right half: a sample task room on the accent color. Decoration only. */
 export function RoomPreview() {
   return (
-    <div aria-hidden className="hidden place-items-center bg-[#F3F4F3] p-12 lg:grid">
-      <div className="relative w-full max-w-[520px] pt-[70px]">
+    <div aria-hidden className="relative hidden place-items-center overflow-hidden bg-accent px-14 py-12 lg:grid">
+      <img
+        src={creatureVectorSrc('pencil')}
+        alt=""
+        width={200}
+        height={168}
+        draggable={false}
+        className="absolute bottom-[-80px] left-12 select-none motion-safe:animate-rise"
+      />
+      <div className="relative w-full max-w-[500px] pt-[70px]">
         <img
           src={creatureVectorSrc('laptop')}
           alt=""
@@ -80,7 +88,7 @@ export function RoomPreview() {
           draggable={false}
           className="absolute right-10 top-0 select-none"
         />
-        <div className="relative overflow-hidden rounded-2xl border border-[#E6E7E6] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04),0_16px_40px_rgba(20,30,25,0.07)]">
+        <div className="relative overflow-hidden rounded-2xl bg-white shadow-[0_2px_4px_rgba(0,40,35,0.10),0_24px_60px_rgba(0,40,35,0.28)]">
           <div className="flex items-center justify-between border-b border-line px-[18px] py-3.5">
             <div>
               <p className="text-ui font-semibold">Rate-limit the public API</p>

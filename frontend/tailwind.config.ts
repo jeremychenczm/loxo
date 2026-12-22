@@ -38,6 +38,7 @@ const config: Config = {
       animation: {
         bob: 'bob 3.6s ease-in-out infinite',
         arrive: 'arrive 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        rise: 'rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.2s both',
       },
       keyframes: {
         bob: {
@@ -47,6 +48,10 @@ const config: Config = {
         arrive: {
           from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'none' },
+        },
+        rise: {
+          from: { transform: 'translateY(60px)' },
+          to: { transform: 'none' },
         },
       },
     },
