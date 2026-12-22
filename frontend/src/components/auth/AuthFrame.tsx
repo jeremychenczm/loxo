@@ -1,20 +1,25 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Logo } from '@/components/ui/Logo';
+import { RoomPreview } from './RoomPreview';
 
-/** The signed-out page layout: the mark on top, then a narrow centered column. */
+/** The signed-out page layout: the form on the left, a sample task room on the right on wide screens. */
 export function AuthFrame({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col items-center bg-white px-5">
-      <Link href="/" aria-label="Loxo home" className="mt-10 md:mt-14">
-        <Logo size={34} wordmark />
-      </Link>
+    <div className="grid min-h-dvh bg-white lg:grid-cols-2">
+      <div className="flex flex-col px-6 py-8 md:px-14 md:py-10">
+        <Link href="/" aria-label="Loxo home" className="self-start">
+          <Logo size={34} wordmark />
+        </Link>
 
-      <div className="flex w-full max-w-[360px] flex-1 flex-col justify-center pb-24 pt-10">
-        <h1 className="text-center text-display font-semibold tracking-[-0.01em]">{title}</h1>
-        {subtitle && <p className="mt-2 text-center text-ui text-fg-2">{subtitle}</p>}
-        {children}
+        <div className="mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center pb-16 pt-10">
+          <h1 className="text-display font-semibold tracking-[-0.01em]">{title}</h1>
+          {subtitle && <p className="mt-2 text-ui text-fg-2">{subtitle}</p>}
+          {children}
+        </div>
       </div>
+
+      <RoomPreview />
     </div>
   );
 }
@@ -28,7 +33,7 @@ export function AuthAlert({ children }: { children: ReactNode }) {
 }
 
 export function AuthFooter({ children }: { children: ReactNode }) {
-  return <p className="mt-6 text-center text-small text-fg-2">{children}</p>;
+  return <p className="mt-6 text-small text-fg-2">{children}</p>;
 }
 
 export function AuthLink({ href, children }: { href: string; children: ReactNode }) {

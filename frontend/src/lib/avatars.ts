@@ -15,6 +15,11 @@ export function creatureSrc(creature: Creature): string {
   return `/avatars/${creature}.png`;
 }
 
+/** The same drawing as a vector, for sizes where the 128px PNG would blur. */
+export function creatureVectorSrc(creature: Creature): string {
+  return `/avatars/${creature}.svg`;
+}
+
 function fnv1a(input: string): number {
   let hash = 2166136261;
   for (let i = 0; i < input.length; i += 1) {

@@ -132,7 +132,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   return (
     <AuthFrame title={isRegister ? 'Create your account' : 'Welcome back'} subtitle={subtitle}>
       {waiting ? (
-        <p className="mt-8 text-center text-small text-fg-3">Loading...</p>
+        <p className="mt-8 text-small text-fg-3">Loading...</p>
       ) : (
         <form onSubmit={onSubmit} noValidate className="mt-8 flex flex-col gap-4">
           {invite.status === 'dead' && (
@@ -198,7 +198,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         )}
       </AuthFooter>
       {!isRegister && server?.operatorExists === false && (
-        <p className="mt-2 text-center text-small text-fg-3">
+        <p className="mt-2 text-small text-fg-3">
           First time running this server?{' '}
           <AuthLink href="/setup">Set up this server</AuthLink>
         </p>

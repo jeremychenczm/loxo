@@ -125,7 +125,7 @@ export function InvitePage({ token }: { token: string }) {
 
       {alreadyIn ? (
         <div className="mt-6 flex flex-col gap-3">
-          <p role="status" className="text-center text-small text-fg-2">
+          <p role="status" className="text-small text-fg-2">
             You are already a member of {preview.repository.name}.
           </p>
           <LinkButton href={boardHref({ repo: alreadyIn })} variant="primary" className="h-11 w-full text-ui">
@@ -138,7 +138,7 @@ export function InvitePage({ token }: { token: string }) {
           <Button variant="primary" onClick={() => void join()} disabled={joining} className="h-11 w-full text-ui">
             {joining ? 'Joining...' : `Join ${preview.repository.name}`}
           </Button>
-          <p className="text-center text-small text-fg-3">
+          <p className="text-small text-fg-3">
             Signed in as <span className="text-fg-2">{user!.username}</span>.{' '}
             <button type="button" onClick={logout} className="font-medium text-accent-ink hover:underline">
               Use another account

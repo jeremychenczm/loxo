@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CREATURES, assignCreatures, creatureFor, creatureSrc, initialsOf } from './avatars';
+import { CREATURES, assignCreatures, creatureFor, creatureSrc, creatureVectorSrc, initialsOf } from './avatars';
 
 const minute = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
 
@@ -57,6 +59,17 @@ describe('assignCreatures', () => {
 describe('creatureSrc', () => {
   it('serves one drawing per creature', () => {
     expect(creatureSrc('wave')).toBe('/avatars/wave.png');
+  });
+});
+
+describe('creatureVectorSrc', () => {
+  it('points at a vector file that ships for every creature', () => {
+    for (const creature of CREATURES) {
+      const src = creatureVectorSrc(creature);
+      expect(src).toBe(`/avatars/${creature}.svg`);
+      const svg = readFileSync(fileURLToPath(new URL(`../../public${src}`, import.meta.url)), 'utf8');
+      expect(svg.startsWith('<svg')).toBe(true);
+    }
   });
 });
 
