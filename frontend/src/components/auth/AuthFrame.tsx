@@ -1,12 +1,12 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Logo } from '@/components/ui/Logo';
-import { RoomPreview } from './RoomPreview';
+import { AskPreview } from './AskPreview';
 
-/** The signed-out page layout: the form on the left, a sample task room on the right on wide screens. */
+/** The signed-out page layout: the form on the left and, on wide screens, an animated @-question on the right. */
 export function AuthFrame({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh bg-white lg:grid-cols-2">
+    <div className="grid min-h-dvh bg-side lg:grid-cols-2">
       <div className="flex flex-col px-6 py-8 md:px-14 md:py-10">
         <Link href="/" aria-label="Loxo home" className="self-start">
           <Logo size={34} wordmark />
@@ -19,7 +19,7 @@ export function AuthFrame({ title, subtitle, children }: { title: ReactNode; sub
         </div>
       </div>
 
-      <RoomPreview />
+      <AskPreview />
     </div>
   );
 }
