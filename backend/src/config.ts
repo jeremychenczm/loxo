@@ -97,7 +97,7 @@ export const config = {
    */
   allowLocalRemotes: () => process.env.LOXO_ALLOW_LOCAL_REMOTES === 'on',
   /** How long cloning a repository may take before it is abandoned. */
-  cloneTimeoutMs: () => Number(process.env.LOXO_CLONE_TIMEOUT_MS ?? 10 * 60_000),
+  cloneTimeoutMs: () => Number(process.env.LOXO_CLONE_TIMEOUT_MS?.trim() || 10 * 60_000),
   /**
    * Who may create repositories: the server operator, or any signed-in
    * account. `all` suits development and single-user installs only.
