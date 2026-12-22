@@ -425,7 +425,11 @@ export async function inspectRepository(
   }
 }
 
-/** Removal forgets the registration only; the repository on disk is untouched. */
+/**
+ * A registered directory is only forgotten; it stays untouched on disk. A
+ * cloned repository's directory belongs to the platform and is removed once
+ * the row is gone.
+ */
 export async function deleteRepository(userId: string, repositoryId: string): Promise<void> {
   const repository = await getRepository(userId, repositoryId);
   if (await hasActiveWorkspaces({ repositoryId: repository.id })) {
@@ -434,9 +438,13 @@ export async function deleteRepository(userId: string, repositoryId: string): Pr
       'Merge, keep, or abandon the active task workspaces before removing the repository'
     );
   }
-  await db
+  const deleted = await db
     .delete(repositories)
-    .where(and(eq(repositories.id, repository.id), eq(repositories.userId, userId)));
+    .where(and(eq(repositories.id, repository.id), eq(repositories.userId, userId)))
+    .returning({ id: repositories.id });
   // Its tasks fall back to the owner alone; live subscribers lose them.
   noteMembershipChanged();
+  if (deleted.length > 0 && repository.source === 'github') {
+    removeCloneDirectory(storage.repositoryClone(repository.id));
+  }
 }

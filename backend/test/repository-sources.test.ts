@@ -489,3 +489,22 @@ describe('who may clone', () => {
     }
   });
 });
+
+describe('deleting a repository', () => {
+  it('removes the clone of a GitHub repository and leaves a registered folder alone', { timeout: T }, async () => {
+    const created = await clone({ url: await remote('delete-me.git') });
+    expect(created.status).toBe(201);
+    const root = created.body.repository.rootPath as string;
+    expect(fs.existsSync(root)).toBe(true);
+    const removed = await request(app).delete(`/api/repositories/${created.body.repository.id}`).set(bearer(creator.token));
+    expect(removed.status).toBe(200);
+    expect(fs.existsSync(root)).toBe(false);
+    expect(fs.existsSync(storage.repositoryClone(created.body.repository.id))).toBe(false);
+
+    const folder = await initFixtureRepo(path.join(sandbox, 'kept-folder'));
+    const registered = await request(app).post('/api/repositories').set(bearer(creator.token)).send({ rootPath: folder });
+    expect(registered.status).toBe(201);
+    await request(app).delete(`/api/repositories/${registered.body.repository.id}`).set(bearer(creator.token)).expect(200);
+    expect(fs.existsSync(path.join(folder, 'README.md'))).toBe(true);
+  });
+});
