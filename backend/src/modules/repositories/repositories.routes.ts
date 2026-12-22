@@ -8,6 +8,7 @@ import {
   deleteRepository,
   inspectRepository,
   listRepositories,
+  toRepositoryView,
   updateRepository,
 } from './repositories.service';
 
@@ -41,7 +42,8 @@ function parseOr400<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknow
 
 repositoriesRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ repositories: await listRepositories(accessOf(req).actorId) });
+    const rows = await listRepositories(accessOf(req).actorId);
+    res.json({ repositories: rows.map(({ repository, role }) => toRepositoryView(repository, role)) });
   } catch (error) {
     next(error);
   }
@@ -49,8 +51,9 @@ repositoriesRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
 
 repositoriesRouter.post('/', guard, async (req: GuardedRequest, res, next) => {
   try {
-    const input = parseOr400(createSchema, req.body);
-    res.status(201).json({ repository: await createRepository(accessOf(req).actorId, input) });
+    const { actorId } = accessOf(req);
+    const created = await createRepository(actorId, parseOr400(createSchema, req.body));
+    res.status(201).json({ repository: toRepositoryView(created, created.userId === actorId ? 'owner' : null) });
   } catch (error) {
     next(error);
   }
@@ -58,7 +61,8 @@ repositoriesRouter.post('/', guard, async (req: GuardedRequest, res, next) => {
 
 repositoriesRouter.get('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
-    res.json({ repository: accessOf(req).repository! });
+    const { repository, role } = accessOf(req);
+    res.json({ repository: toRepositoryView(repository!, role) });
   } catch (error) {
     next(error);
   }
@@ -66,10 +70,10 @@ repositoriesRouter.get('/:id', guard, async (req: GuardedRequest, res, next) => 
 
 repositoriesRouter.patch('/:id', guard, async (req: GuardedRequest, res, next) => {
   try {
+    const access = accessOf(req);
     const input = parseOr400(settingsSchema, req.body);
-    res.json({
-      repository: await updateRepository(accessOf(req).ownerId, String(req.params.id), input),
-    });
+    const updated = await updateRepository(access.ownerId, String(req.params.id), input);
+    res.json({ repository: toRepositoryView(updated, access.role) });
   } catch (error) {
     next(error);
   }

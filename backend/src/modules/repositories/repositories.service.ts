@@ -1,12 +1,18 @@
 import path from 'node:path';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { config } from '../../config';
 import { db } from '../../db/client';
-import { repositories, repositoryMembers, type Repository, type RepositoryCheck } from '../../db/schema';
+import {
+  repositories,
+  repositoryMembers,
+  type Repository,
+  type RepositoryCheck,
+  type RepositoryRole,
+} from '../../db/schema';
 import { badRequest, conflict, HttpError, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
-import { memberRepositoryIds, noteMembershipChanged } from '../access/access.service';
+import { noteMembershipChanged } from '../access/access.service';
 import {
   findRepository,
   hasActiveWorkspaces,
@@ -27,6 +33,18 @@ export interface UpdateRepositoryInput {
   defaultBranch?: string;
   setupCommand?: string | null;
   checks?: RepositoryCheck[];
+}
+
+/** A repository as the API returns it: never the token, and the viewer's role in it. */
+export type RepositoryView = Omit<Repository, 'remoteTokenEncrypted'> & {
+  hasRemoteToken: boolean;
+  /** Null when the viewer is not a member, as for an operator who created it for someone else. */
+  role: RepositoryRole | null;
+};
+
+export function toRepositoryView(repository: Repository, role: RepositoryRole | null): RepositoryView {
+  const { remoteTokenEncrypted, ...visible } = repository;
+  return { ...visible, hasRemoteToken: remoteTokenEncrypted !== null, role };
 }
 
 /** Comparable host path: resolved, forward slashes, case-folded on Windows. */
@@ -72,12 +90,17 @@ function assertUniqueCheckNames(checks: RepositoryCheck[] | undefined): void {
   }
 }
 
-/** Repositories the person belongs to, in any role. */
-export async function listRepositories(actorId: string): Promise<Repository[]> {
+/** Repositories the person belongs to, in any role, with that role. */
+export async function listRepositories(
+  actorId: string
+): Promise<Array<{ repository: Repository; role: RepositoryRole }>> {
   return db
-    .select()
+    .select({ repository: repositories, role: repositoryMembers.role })
     .from(repositories)
-    .where(inArray(repositories.id, memberRepositoryIds(actorId)))
+    .innerJoin(
+      repositoryMembers,
+      and(eq(repositoryMembers.repositoryId, repositories.id), eq(repositoryMembers.userId, actorId))
+    )
     .orderBy(asc(repositories.createdAt));
 }
 

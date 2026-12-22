@@ -1,18 +1,24 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sealSecret } from '../src/crypto/secretbox';
+import { db } from '../src/db/client';
+import { repositories, repositoryMembers } from '../src/db/schema';
 import { createApp } from '../src/http/app';
-import { git, makeSandbox, removeSandbox } from './fixtures/git-repo';
+import { git, initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 
 const app = createApp();
 const T = 60_000;
 const run = randomUUID().slice(0, 8);
 const PASSWORD = 'a-strong-password';
+const TOKEN = `ghp_${randomBytes(18).toString('hex')}`;
 
 let sandbox = '';
 let creator: { id: string; token: string };
+let maya: { id: string; token: string; email: string };
 
 async function register(name: string): Promise<{ id: string; token: string; email: string }> {
   const email = `${name}-${run}@clone.test`;
@@ -28,6 +34,7 @@ function bearer(token: string) {
 beforeAll(async () => {
   sandbox = makeSandbox('sources');
   creator = await register('creator');
+  maya = await register('maya');
 }, T);
 
 afterAll(() => removeSandbox(sandbox));
@@ -53,5 +60,39 @@ describe('registering a directory', () => {
     expect(noCommits.body.message).toMatch(/git init/);
     expect(noCommits.body.message).toMatch(/first commit/);
     expect(await git(unborn, 'rev-list', '-n', '1', '--all')).toBe('');
+  });
+});
+
+describe('repository responses', () => {
+  it('never carry the token and give each viewer their own role', { timeout: T }, async () => {
+    const folder = await initFixtureRepo(path.join(sandbox, 'serialized'));
+    const created = await request(app).post('/api/repositories').set(bearer(creator.token)).send({ rootPath: folder });
+    expect(created.status).toBe(201);
+    expect(created.body.repository).toMatchObject({ source: 'directory', remoteUrl: null, hasRemoteToken: false, role: 'owner' });
+    const id = created.body.repository.id as string;
+    const envelope = sealSecret(TOKEN);
+    await db.update(repositories).set({ remoteTokenEncrypted: envelope }).where(eq(repositories.id, id));
+    await db.insert(repositoryMembers).values({ repositoryId: id, userId: maya.id, role: 'read', addedBy: creator.id });
+
+    const asOwner = [
+      await request(app).get('/api/repositories').set(bearer(creator.token)),
+      await request(app).get(`/api/repositories/${id}`).set(bearer(creator.token)),
+      await request(app).patch(`/api/repositories/${id}`).set(bearer(creator.token)).send({ name: 'Serialized' }),
+    ];
+    const asReader = [
+      await request(app).get('/api/repositories').set(bearer(maya.token)),
+      await request(app).get(`/api/repositories/${id}`).set(bearer(maya.token)),
+    ];
+    for (const response of [...asOwner, ...asReader]) {
+      expect(response.status).toBe(200);
+      const text = JSON.stringify(response.body);
+      expect(text).not.toContain('remoteTokenEncrypted');
+      expect(text).not.toContain(envelope);
+      expect(text).not.toContain(TOKEN);
+    }
+    const pick = (res: request.Response) =>
+      res.body.repository ?? res.body.repositories.find((r: { id: string }) => r.id === id);
+    for (const res of asOwner) expect(pick(res)).toMatchObject({ hasRemoteToken: true, role: 'owner' });
+    for (const res of asReader) expect(pick(res)).toMatchObject({ hasRemoteToken: true, role: 'read' });
   });
 });
