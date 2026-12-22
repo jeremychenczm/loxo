@@ -232,7 +232,7 @@ async function accountIdByEmail(email: string): Promise<string> {
 const CLONE_FAILURES: Record<RemoteFailureReason, string> = {
   authentication_failed:
     'access was denied. Check the address, and for a private repository that the token can read it',
-  repository_not_found: 'the repository was not found. Check the address and the token',
+  repository_not_found: 'the repository was not found at this address. Check the address and the token',
   network_error: 'the server could not reach the remote',
   other: 'git reported an error',
 };

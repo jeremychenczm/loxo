@@ -30,6 +30,8 @@ const saved = Object.fromEntries(SETTINGS.map((key) => [key, process.env[key]]))
 let sandbox = '';
 let remotesRoot = '';
 let server: GitHttpServer;
+/** A second host the main server redirects one remote to. */
+let elsewhere: GitHttpServer;
 let creator: { id: string; token: string };
 let maya: { id: string; token: string; email: string };
 
@@ -105,9 +107,14 @@ beforeAll(async () => {
   sandbox = makeSandbox('clone');
   remotesRoot = path.join(sandbox, 'remotes');
   fs.mkdirSync(remotesRoot, { recursive: true });
+  elsewhere = await startGitHttpServer({ projectRoot: remotesRoot });
   server = await startGitHttpServer({
     projectRoot: remotesRoot,
     protectedRepos: { 'private.git': TOKEN, 'private-home.git': TOKEN },
+    redirects: {
+      'moved.git': `${elsewhere.origin}/moved-target.git`,
+      'moved-public.git': `${elsewhere.origin}/moved-target.git`,
+    },
   });
   creator = await register('creator');
   maya = await register('maya');
@@ -122,6 +129,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await server?.close();
+  await elsewhere?.close();
   removeSandbox(sandbox);
 });
 
@@ -270,6 +278,22 @@ describe('cloning a GitHub repository', () => {
     expect(listed).toMatchObject({ hasRemoteToken: true, role: 'owner', source: 'github' });
     expect(responses[2]!.body.repository).toMatchObject({ hasRemoteToken: true, role: 'owner' });
     expect(responses[3]!.body.repository).toMatchObject({ name: 'Private', hasRemoteToken: true, role: 'owner' });
+  });
+
+  it('never carries the token through a redirect, while a public clone may follow one', { timeout: T }, async () => {
+    await remote('moved-target.git');
+    const seenBefore = elsewhere.authorizations.length;
+    const withToken = await clone({ url: `${server.origin}/moved.git`, token: TOKEN });
+    expect(withToken.status).toBe(422);
+    expect(withToken.body.code).toBe('clone_failed');
+    expect(withToken.body.message).toMatch(/not found at this address/);
+    expect(elsewhere.authorizations.slice(seenBefore).join('\n')).not.toContain(HEADER_VALUE);
+    expect(await rowsFor(`${server.origin}/moved.git`)).toEqual([]);
+
+    const followed = await clone({ url: `${server.origin}/moved-public.git` });
+    expect(followed.status).toBe(201);
+    expect(followed.body.repository.remoteUrl).toBe(`${server.origin}/moved-public.git`);
+    expect(elsewhere.authorizations.length).toBeGreaterThan(seenBefore);
   });
 
   it('gives an empty remote its default branch with one empty commit, not pushed', { timeout: T }, async () => {

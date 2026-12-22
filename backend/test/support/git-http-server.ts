@@ -15,6 +15,8 @@ export interface GitHttpServerOptions {
   projectRoot: string;
   /** Repositories (first path segment) that need Basic auth, mapped to the password they accept. */
   protectedRepos?: Record<string, string>;
+  /** Repositories (first path segment) answered with a permanent redirect to this base URL. */
+  redirects?: Record<string, string>;
 }
 
 function passwordOf(header: string | undefined): string | null {
@@ -47,6 +49,12 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
     const url = new URL(req.url ?? '/', 'http://localhost');
     authorizations.push(req.headers.authorization ?? '');
     const repo = url.pathname.split('/')[1] ?? '';
+    const redirect = options.redirects?.[repo];
+    if (redirect !== undefined) {
+      const rest = url.pathname.slice(repo.length + 1);
+      res.writeHead(301, { Location: `${redirect}${rest}${url.search}` }).end();
+      return;
+    }
     const required = options.protectedRepos?.[repo];
     if (required !== undefined && passwordOf(req.headers.authorization) !== required) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' }).end();

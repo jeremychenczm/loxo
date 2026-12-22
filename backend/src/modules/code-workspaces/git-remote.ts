@@ -32,7 +32,7 @@ function basicCredential(token: string): string {
   return Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
 }
 
-/** `scheme://host[:port]/`: the header is scoped to the remote's host so a redirect elsewhere never carries it. */
+/** `scheme://host[:port]/` of the remote. */
 function originOf(url: string): string {
   const parsed = new URL(url);
   return `${parsed.protocol}//${parsed.host}/`;
@@ -43,6 +43,9 @@ function originOf(url: string): string {
  *
  * The token reaches git only as an HTTP header set through this process's
  * config variables: never in the URL, the arguments, or any config file.
+ * Git matches the header's URL scope once, against the original URL, and
+ * keeps sending it after a redirect, so a command carrying a token follows
+ * no redirects; a renamed private repository is cloned by its new address.
  * Inherited GIT_* variables are dropped, since tracing could print the header
  * and overrides could reroute credentials. Credential helpers and prompts are
  * off, so the host's stored credentials are neither read nor written. Only
@@ -58,10 +61,10 @@ export function remoteGitEnv(access: RemoteAccess): Record<string, string> {
   ];
   if (config.allowLocalRemotes()) entries.push(['protocol.http.allow', 'always']);
   if (access.token) {
-    entries.push([
-      `http.${originOf(access.url)}.extraHeader`,
-      `Authorization: Basic ${basicCredential(access.token)}`,
-    ]);
+    entries.push(
+      [`http.${originOf(access.url)}.extraHeader`, `Authorization: Basic ${basicCredential(access.token)}`],
+      ['http.followRedirects', 'false']
+    );
   }
   const extra: Record<string, string> = {
     GIT_TERMINAL_PROMPT: '0',
@@ -90,7 +93,7 @@ export function classifyRemoteFailure(output: string): RemoteFailureReason {
   ) {
     return 'authentication_failed';
   }
-  if (/repository not found|repository '.*' not found|returned error: 404|does not appear to be a git repository/i.test(output)) {
+  if (/repository not found|repository '.*' not found|returned error: (404|30\d)|does not appear to be a git repository/i.test(output)) {
     return 'repository_not_found';
   }
   if (
