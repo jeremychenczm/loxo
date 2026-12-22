@@ -19,6 +19,8 @@ export default defineConfig({
       // Suites register fixture directories as any account; operator-only creation is covered in operator.test.ts.
       LOXO_REPOSITORY_SOURCES: 'github,directory',
       LOXO_REPOSITORY_CREATORS: 'all',
+      // Clone tests serve remotes from a local git HTTP server.
+      LOXO_ALLOW_LOCAL_REMOTES: 'on',
       // Workspaces and adapters the suite creates stay out of the developer's data/storage.
       STORAGE_ROOT: process.env.STORAGE_ROOT ?? path.join(os.tmpdir(), 'loxo-test-storage'),
     },

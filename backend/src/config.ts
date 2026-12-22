@@ -92,6 +92,13 @@ export const config = {
     return new Set(listed as RepositorySource[]);
   },
   /**
+   * Test-only: besides https://github.com, accept http://localhost:<port> and
+   * http://127.0.0.1:<port> remotes so suites can clone from a local server.
+   */
+  allowLocalRemotes: () => process.env.LOXO_ALLOW_LOCAL_REMOTES === 'on',
+  /** How long cloning a repository may take before it is abandoned. */
+  cloneTimeoutMs: () => Number(process.env.LOXO_CLONE_TIMEOUT_MS ?? 10 * 60_000),
+  /**
    * Who may create repositories: the server operator, or any signed-in
    * account. `all` suits development and single-user installs only.
    */

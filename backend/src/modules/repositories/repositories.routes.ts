@@ -10,6 +10,7 @@ import {
   listRepositories,
   toRepositoryView,
   updateRepository,
+  type CreateRepositoryInput,
 } from './repositories.service';
 
 export const repositoriesRouter = Router();
@@ -28,8 +29,23 @@ const settingsSchema = z.object({
   checks: z.array(checkSchema).max(20).optional(),
 });
 
-const createSchema = settingsSchema.extend({
+const directorySchema = settingsSchema.extend({
+  source: z.literal('directory').optional(),
   rootPath: z.string().trim().min(1).max(1024),
+});
+
+const githubSchema = z.object({
+  source: z.literal('github'),
+  url: z.string().trim().min(1).max(500),
+  token: z
+    .string()
+    .trim()
+    .max(1000)
+    .regex(/^[\x21-\x7e]*$/, 'The access token may contain only visible ASCII characters')
+    .optional(),
+  name: z.string().max(120).optional(),
+  defaultBranch: z.string().trim().min(1).max(200).optional(),
+  ownerEmail: z.string().trim().email().max(320).optional(),
 });
 
 function parseOr400<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): T {
@@ -38,6 +54,12 @@ function parseOr400<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknow
     throw badRequest('invalid_input', parsed.error.issues[0]?.message ?? 'Invalid input');
   }
   return parsed.data;
+}
+
+/** The body's `source` picks the shape; without one it is a directory registration. */
+function parseCreate(body: unknown): CreateRepositoryInput {
+  const source = body && typeof body === 'object' ? (body as { source?: unknown }).source : undefined;
+  return source === 'github' ? parseOr400(githubSchema, body) : parseOr400(directorySchema, body);
 }
 
 repositoriesRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
@@ -52,7 +74,7 @@ repositoriesRouter.get('/', guard, async (req: GuardedRequest, res, next) => {
 repositoriesRouter.post('/', guard, async (req: GuardedRequest, res, next) => {
   try {
     const { actorId } = accessOf(req);
-    const created = await createRepository(actorId, parseOr400(createSchema, req.body));
+    const created = await createRepository(actorId, parseCreate(req.body));
     res.status(201).json({ repository: toRepositoryView(created, created.userId === actorId ? 'owner' : null) });
   } catch (error) {
     next(error);

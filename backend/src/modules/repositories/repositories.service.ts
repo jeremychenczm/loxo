@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { config } from '../../config';
-import { db } from '../../db/client';
+import { sealSecret } from '../../crypto/secretbox';
+import { db, type Executor } from '../../db/client';
 import {
   repositories,
   repositoryMembers,
+  users,
   type Repository,
   type RepositoryCheck,
   type RepositoryRole,
@@ -12,6 +16,8 @@ import {
 import { badRequest, conflict, HttpError, notFound } from '../../http/errors';
 import { storage } from '../../storage/layout';
 import { localGitDriver } from '../code-workspaces/local-git-driver';
+import { RemoteGitError, type RemoteAccess, type RemoteFailureReason } from '../code-workspaces/git-remote';
+import { isSafeRefName } from '../code-workspaces/branch-name';
 import { noteMembershipChanged } from '../access/access.service';
 import {
   findRepository,
@@ -19,14 +25,31 @@ import {
   rethrowGitError,
 } from '../code-workspaces/workspace.service';
 import { GitDriverError } from '../code-workspaces/workspace.types';
+import { PLATFORM_IDENTITY } from '../workshop/platform-identity';
+import { parseRemoteUrl, remoteKey } from './remote-url';
 
-export interface CreateRepositoryInput {
+export interface DirectoryRepositoryInput {
+  source?: 'directory';
   rootPath: string;
   name?: string;
   defaultBranch?: string;
   setupCommand?: string | null;
   checks?: RepositoryCheck[];
 }
+
+export interface GithubRepositoryInput {
+  source: 'github';
+  url: string;
+  /** Access token for a private repository; stored encrypted, handed to git only through its environment. */
+  token?: string;
+  name?: string;
+  /** Defaults to the branch the remote's HEAD names. */
+  defaultBranch?: string;
+  /** An existing account that owns the repository instead of its creator. */
+  ownerEmail?: string;
+}
+
+export type CreateRepositoryInput = DirectoryRepositoryInput | GithubRepositoryInput;
 
 export interface UpdateRepositoryInput {
   name?: string;
@@ -90,6 +113,11 @@ function assertUniqueCheckNames(checks: RepositoryCheck[] | undefined): void {
   }
 }
 
+/** Serializes registrations so the duplicate checks below see every committed row. */
+async function lockRegistrations(ex: Executor): Promise<void> {
+  await ex.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('repository_registration', 0))`);
+}
+
 /** Repositories the person belongs to, in any role, with that role. */
 export async function listRepositories(
   actorId: string
@@ -108,6 +136,11 @@ export async function getRepository(userId: string, repositoryId: string): Promi
   const repository = await findRepository(userId, repositoryId);
   if (!repository) throw notFound('Repository not found');
   return repository;
+}
+
+/** Registers an existing directory in place, or clones a GitHub repository into platform storage. */
+export async function createRepository(actorId: string, input: CreateRepositoryInput): Promise<Repository> {
+  return input.source === 'github' ? cloneRepository(actorId, input) : registerDirectory(actorId, input);
 }
 
 const SETUP_HINT = 'Loxo never changes the folder for you.';
@@ -141,10 +174,7 @@ async function explainUnusableDirectory(error: unknown, rootPath: string): Promi
  * default branch must exist locally. A path is registered once on the server,
  * whoever registers it.
  */
-export async function createRepository(
-  userId: string,
-  input: CreateRepositoryInput
-): Promise<Repository> {
+async function registerDirectory(userId: string, input: DirectoryRepositoryInput): Promise<Repository> {
   if (!config.repositorySources().has('directory')) {
     throw new HttpError(
       403,
@@ -161,7 +191,7 @@ export async function createRepository(
 
   return db.transaction(async (tx) => {
     // Paths compare after case folding on Windows, so no unique index can hold them.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('repository_registration', 0))`);
+    await lockRegistrations(tx);
     const existing = await tx.select({ rootPath: repositories.rootPath }).from(repositories);
     if (existing.some((r) => comparablePath(r.rootPath) === comparablePath(info.root))) {
       throw conflict('repository_exists', 'This repository is already registered');
@@ -181,6 +211,149 @@ export async function createRepository(
     await tx.insert(repositoryMembers).values({ repositoryId: created!.id, userId, role: 'owner', addedBy: userId });
     return created!;
   });
+}
+
+async function assertRemoteUnregistered(ex: Executor, key: string): Promise<void> {
+  const rows = await ex
+    .select({ remoteUrl: repositories.remoteUrl })
+    .from(repositories)
+    .where(eq(repositories.source, 'github'));
+  if (rows.some((r) => r.remoteUrl !== null && remoteKey(r.remoteUrl) === key)) {
+    throw conflict('repository_exists', 'This GitHub repository is already on the server');
+  }
+}
+
+async function accountIdByEmail(email: string): Promise<string> {
+  const [row] = await db.select({ id: users.id }).from(users).where(eq(users.email, email.trim())).limit(1);
+  if (!row) throw badRequest('owner_not_found', `No account uses ${email.trim()}; the owner must sign up first`);
+  return row.id;
+}
+
+const CLONE_FAILURES: Record<RemoteFailureReason, string> = {
+  authentication_failed:
+    'access was denied. Check the address, and for a private repository that the token can read it',
+  repository_not_found: 'the repository was not found. Check the address and the token',
+  network_error: 'the server could not reach the remote',
+  other: 'git reported an error',
+};
+
+/** Maps a remote failure to a 422 whose message never carries git's output. */
+function cloneFailed(error: unknown): never {
+  if (error instanceof RemoteGitError) {
+    console.warn(JSON.stringify({ event: 'clone_failed', reason: error.reason, detail: error.detail }));
+    throw new HttpError(422, 'clone_failed', `Could not clone the repository: ${CLONE_FAILURES[error.reason]}`);
+  }
+  throw error;
+}
+
+function pickDefaultBranch(remote: { head: string | null; branches: string[] }, requested: string | null): string {
+  if (remote.branches.length === 0) return requested ?? 'main';
+  if (requested) {
+    if (!remote.branches.includes(requested)) {
+      throw badRequest('branch_not_found', `The remote has no branch named "${requested}"`);
+    }
+    return requested;
+  }
+  if (remote.head && remote.branches.includes(remote.head)) return remote.head;
+  return ['main', 'master'].find((name) => remote.branches.includes(name)) ?? [...remote.branches].sort()[0]!;
+}
+
+/** Windows scanners briefly hold files a fresh clone just wrote, so the move is retried. */
+async function moveIntoPlace(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 10 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
+}
+
+function removeCloneDirectory(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    console.warn(`Could not remove clone directory ${dir}: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+/**
+ * Clones a GitHub repository into `<storage>/repos/<id>`. The clone lands in
+ * a staging directory first and is moved into place once complete; any
+ * failure removes what was created and records nothing. An empty remote gets
+ * its default branch with one empty commit here; pushing it is a later step.
+ */
+async function cloneRepository(actorId: string, input: GithubRepositoryInput): Promise<Repository> {
+  if (!config.repositorySources().has('github')) {
+    throw new HttpError(403, 'source_not_enabled', 'Cloning from GitHub is turned off on this server');
+  }
+  const remote = parseRemoteUrl(input.url);
+  const requested = input.defaultBranch?.trim() || null;
+  if (requested !== null && !isSafeRefName(requested)) {
+    throw badRequest('invalid_ref', `Invalid branch name: ${JSON.stringify(requested)}`);
+  }
+  const ownerId = input.ownerEmail ? await accountIdByEmail(input.ownerEmail) : actorId;
+  await assertRemoteUnregistered(db, remote.key);
+
+  const access: RemoteAccess = { url: remote.url, token: input.token?.trim() || null };
+  const id = randomUUID();
+  const parent = storage.repositoriesRoot();
+  const staging = path.join(parent, `.clone-${id}`);
+  const target = storage.repositoryClone(id);
+  const timeoutMs = config.cloneTimeoutMs();
+
+  const listing = await localGitDriver.listRemoteBranches(access, parent, timeoutMs).catch(cloneFailed);
+  const defaultBranch = pickDefaultBranch(listing, requested);
+  const empty = listing.branches.length === 0;
+
+  try {
+    await localGitDriver
+      .cloneRemote({ access, target: staging, branch: empty ? null : defaultBranch, timeoutMs })
+      .catch(cloneFailed);
+    if (empty) {
+      await localGitDriver.startBranch({
+        repositoryRoot: staging,
+        branch: defaultBranch,
+        message: 'Initial commit',
+        identity: PLATFORM_IDENTITY,
+      });
+    }
+    await moveIntoPlace(staging, target);
+    // Git reports the top level with links and short names resolved; inspect by that same spelling.
+    const info = await localGitDriver
+      .inspectRepository({ rootPath: fs.realpathSync.native(target), baseRef: defaultBranch })
+      .catch(rethrowGitError);
+
+    return await db.transaction(async (tx) => {
+      await lockRegistrations(tx);
+      await assertRemoteUnregistered(tx, remote.key);
+      const [created] = await tx
+        .insert(repositories)
+        .values({
+          id,
+          userId: ownerId,
+          name: input.name?.trim() || remote.name,
+          rootPath: info.root,
+          defaultBranch,
+          fingerprint: info.fingerprint,
+          source: 'github',
+          remoteUrl: remote.url,
+          remoteTokenEncrypted: access.token ? sealSecret(access.token) : null,
+        })
+        .returning();
+      await tx
+        .insert(repositoryMembers)
+        .values({ repositoryId: id, userId: ownerId, role: 'owner', addedBy: actorId });
+      return created!;
+    });
+  } catch (error) {
+    removeCloneDirectory(staging);
+    removeCloneDirectory(target);
+    throw error;
+  }
 }
 
 /** The root path is immutable; register the other path as a new repository instead. */

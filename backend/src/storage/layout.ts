@@ -6,6 +6,7 @@ import { toHostPath } from './host-path';
  * On-disk layout:
  *
  *   <root>/
+ *     repos/<repositoryId>/   repositories cloned from a remote
  *     users/<userId>/
  *       agents/<agentId>/{workspace,state}
  *       worktrees/<taskId>
@@ -22,6 +23,10 @@ export interface AgentPaths {
 
 export interface StorageLayout {
   root: string;
+  /** Parent of the platform-owned clones; created on first use. */
+  repositoriesRoot: () => string;
+  /** Where a cloned repository lives; not created here, the clone is moved into place. */
+  repositoryClone: (repositoryId: string) => string;
   userRoot: (userId: string) => string;
   agentPaths: (userId: string, agentId: string) => AgentPaths;
   worktreesRoot: (userId: string) => string;
@@ -38,6 +43,8 @@ export function createStorageLayout(rootInput: string): StorageLayout {
 
   return {
     root,
+    repositoriesRoot: () => ensured(path.join(root, 'repos')),
+    repositoryClone: (repositoryId) => path.join(root, 'repos', repositoryId),
     userRoot: (userId) => ensured(path.join(root, 'users', userId)),
     agentPaths: (userId, agentId) => {
       const agentRoot = path.join(root, 'users', userId, 'agents', agentId);

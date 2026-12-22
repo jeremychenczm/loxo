@@ -46,6 +46,7 @@ import {
   type GitIdentity,
 } from './workspace.types';
 import { childEnv } from '../../lib/child-env';
+import { runRemoteGit, type RemoteAccess } from './git-remote';
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 60_000;
@@ -253,6 +254,63 @@ export class LocalGitWorkspaceDriver implements WorkspaceDriver {
     if ((await tryGit(rootPath, ['rev-parse', '--git-dir'])) === null) return 'not_a_repository';
     const commit = await tryGit(rootPath, ['rev-list', '-n', '1', '--all']);
     return commit !== null && line(commit) ? 'has_commits' : 'no_commits';
+  }
+
+  /** The remote's branches and the branch its HEAD names; an empty remote lists none. */
+  async listRemoteBranches(
+    access: RemoteAccess,
+    cwd: string,
+    timeoutMs: number
+  ): Promise<{ head: string | null; branches: string[] }> {
+    const out = await runRemoteGit(cwd, ['ls-remote', '--symref', '--', access.url, 'HEAD', 'refs/heads/*'], access, timeoutMs);
+    let head: string | null = null;
+    const branches: string[] = [];
+    for (const entry of out.split('\n')) {
+      const [left, ref] = entry.trim().split('\t');
+      if (!left || !ref) continue;
+      const symref = /^ref: refs\/heads\/(.+)$/.exec(left);
+      if (symref && ref === 'HEAD') head = symref[1]!;
+      else if (/^[0-9a-f]{40,64}$/.test(left) && ref.startsWith('refs/heads/')) branches.push(ref.slice('refs/heads/'.length));
+    }
+    return { head, branches };
+  }
+
+  /**
+   * Clones `access.url` into `target`, which must not exist, with `branch`
+   * checked out; null clones an empty remote. The stored origin URL is the
+   * credential-free one.
+   */
+  async cloneRemote(input: { access: RemoteAccess; target: string; branch: string | null; timeoutMs: number }): Promise<void> {
+    const branchArgs = input.branch === null ? [] : ['--branch', assertSafeRefName(input.branch)];
+    await runRemoteGit(
+      path.dirname(input.target),
+      ['clone', '--quiet', '--origin', 'origin', ...branchArgs, '--', input.access.url, input.target],
+      input.access,
+      input.timeoutMs
+    );
+  }
+
+  /**
+   * Gives a repository without commits its first one: an empty commit on
+   * `branch`, checked out. Plumbing only, so no hooks or signing from the
+   * host's git config apply.
+   */
+  async startBranch(input: { repositoryRoot: string; branch: string; message: string; identity: GitIdentity }): Promise<string> {
+    const branch = assertSafeRefName(input.branch);
+    const emptyTree = line(await runGit(input.repositoryRoot, ['mktree'], { stdin: '' }));
+    const commit = line(
+      await runGit(input.repositoryRoot, ['-c', 'commit.gpgsign=false', 'commit-tree', emptyTree, '-m', input.message], {
+        env: {
+          GIT_AUTHOR_NAME: input.identity.name,
+          GIT_AUTHOR_EMAIL: input.identity.email,
+          GIT_COMMITTER_NAME: input.identity.name,
+          GIT_COMMITTER_EMAIL: input.identity.email,
+        },
+      })
+    );
+    await runGit(input.repositoryRoot, ['update-ref', `refs/heads/${branch}`, commit, '']);
+    await runGit(input.repositoryRoot, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+    return commit;
   }
 
   async prepareWorkspace(input: PrepareWorkspaceInput): Promise<PrepareWorkspaceResult> {
