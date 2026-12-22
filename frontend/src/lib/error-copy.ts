@@ -19,9 +19,6 @@ const COPY: Readonly<Record<string, Copy>> = {
   source_not_enabled: 'This server does not allow adding repositories that way.',
   owner_not_found: 'No account uses that email. Ask them to sign up first, or leave Owner empty to own it yourself.',
   repository_exists: 'This repository is already on the server.',
-  clone_failed: (reason) => (reason ? `Could not clone the repository: ${reason}` : 'Could not clone the repository.'),
-  not_a_git_repository: 'This folder is not a git repository. Run git init there and make a first commit, then try again.',
-  no_commits: 'This repository has no commits yet. Make a first commit, then try again.',
 
   invite_not_found: 'This invite link is not valid. Check that you copied all of it, or ask for a new one.',
   invite_expired: 'This invite link has expired. Ask a repository admin for a new one.',

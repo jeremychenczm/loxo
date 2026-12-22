@@ -24,7 +24,7 @@ import {
 import type { Repository } from '@/lib/repositories';
 import { relativeTime } from '@/lib/time';
 
-function membersHint(role: RepositoryRole): string {
+function membersHint(role: RepositoryRole | null): string {
   if (role === 'owner') return 'You can change anyone’s role except your own, and remove anyone but yourself.';
   if (role === 'admin') return 'You can change roles below admin. Only the owner changes or removes admins.';
   return 'The owner and admins manage members.';

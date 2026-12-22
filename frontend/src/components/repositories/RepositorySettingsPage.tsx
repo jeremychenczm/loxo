@@ -118,7 +118,7 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
 
   const cloned = repository.source === 'github';
   const remove = async () => {
-    const kept = cloned ? 'The repository on GitHub is not touched.' : 'The folder and its git history stay on disk.';
+    const kept = cloned ? 'The server deletes its copy; the repository on GitHub is not touched.' : 'The folder and its git history stay on disk.';
     if (!window.confirm(`Remove ${repository.name} from Loxo? ${kept}`)) return;
     setBusy('remove');
     setError(null);
@@ -264,7 +264,7 @@ export function RepositorySettingsPage({ repositoryId }: { repositoryId: string 
             title="Remove repository"
             hint={
               cloned
-                ? 'Loxo forgets this repository. The repository on GitHub is not touched.'
+                ? 'Loxo forgets this repository and deletes its copy on the server. The repository on GitHub is not touched.'
                 : 'Loxo forgets this repository. The folder and its git history stay on disk.'
             }
           >

@@ -16,8 +16,8 @@ export interface Repository {
   source: RepositorySource;
   remoteUrl: string | null;
   hasRemoteToken: boolean;
-  /** The viewer's own role. */
-  role: RepositoryRole;
+  /** The viewer's own role; null only when creating it for another owner. */
+  role: RepositoryRole | null;
   defaultBranch: string;
   setupCommand: string | null;
   checks: RepositoryCheck[];

@@ -11,11 +11,10 @@ describe('errorMessage', () => {
     expect(errorMessage(new ApiError(409, 'owner_cannot_leave', 'x'))).toBe('The owner cannot leave the repository.');
   });
 
-  it('keeps the reason the server gives for a failed clone', () => {
-    expect(errorMessage(new ApiError(422, 'clone_failed', 'repository not found'))).toBe(
-      'Could not clone the repository: repository not found'
-    );
-    expect(errorMessage(new ApiError(422, 'clone_failed', 'Request failed'))).toBe('Could not clone the repository.');
+  it('shows the server message for a failed clone, which already names the reason', () => {
+    expect(
+      errorMessage(new ApiError(422, 'clone_failed', 'Could not clone the repository: access was denied'))
+    ).toBe('Could not clone the repository: access was denied');
   });
 
   it('shows the server message for codes it does not know', () => {
