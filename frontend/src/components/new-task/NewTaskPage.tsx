@@ -312,7 +312,7 @@ export function NewTaskPage() {
       <div className="flex flex-1 flex-col items-center justify-center px-4 pb-[calc(40px+8vh)] pt-6 md:px-8">
         <div className="w-full max-w-[720px]">
           <h2 className="mb-6 flex items-center justify-center gap-2.5 text-center text-[22px] font-medium tracking-[-0.2px] sm:mb-[52px] md:text-[28px]">
-            <Logo size={24} className="hidden sm:block" />
+            <Logo size={24} wordmark className="hidden sm:block" />
             What are we building today?
           </h2>
           <div className="relative">

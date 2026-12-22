@@ -35,7 +35,7 @@ export function UiSamples() {
       <main className="mx-auto max-w-5xl px-8 py-10 text-fg">
         <div className="flex items-center gap-4">
           <TeamBadge name="Jeremy" />
-          <Logo />
+          <Logo wordmark />
           <span className="text-title font-semibold">Component sheet</span>
         </div>
 

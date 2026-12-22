@@ -7,7 +7,7 @@ export function AuthFrame({ title, subtitle, children }: { title: ReactNode; sub
   return (
     <div className="flex min-h-dvh flex-col items-center bg-white px-5">
       <Link href="/" aria-label="Loxo home" className="mt-10 md:mt-14">
-        <Logo size={34} />
+        <Logo size={34} wordmark />
       </Link>
 
       <div className="flex w-full max-w-[360px] flex-1 flex-col justify-center pb-24 pt-10">
