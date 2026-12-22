@@ -10,6 +10,7 @@ import { openSecret, sealSecret } from '../src/crypto/secretbox';
 import { db } from '../src/db/client';
 import { operatorSetupTokens, repositories, repositoryMembers, users } from '../src/db/schema';
 import { createApp } from '../src/http/app';
+import { redactToken, remoteGitEnv } from '../src/modules/code-workspaces/git-remote';
 import { localGitDriver } from '../src/modules/code-workspaces/local-git-driver';
 import { parseRemoteUrl } from '../src/modules/repositories/remote-url';
 import { storage } from '../src/storage/layout';
@@ -491,6 +492,46 @@ describe('remote address rules', () => {
     } finally {
       process.env.LOXO_ALLOW_LOCAL_REMOTES = previous;
     }
+  });
+});
+
+describe('remote git environment', () => {
+  function withEnv(values: Record<string, string>, body: () => void): void {
+    const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, values);
+    try {
+      body();
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
+
+  it('drops inherited git variables and carries the token only as a header scoped to the host', () => {
+    withEnv({ GIT_TRACE_CURL: '1', GIT_CONFIG_PARAMETERS: "'credential.helper'='store'" }, () => {
+      const env = remoteGitEnv({ url: 'https://github.com/acme/app', token: TOKEN });
+      const own = /^GIT_(TERMINAL_PROMPT|ASKPASS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/;
+      expect(Object.keys(env).filter((key) => /^GIT_/i.test(key) && !own.test(key))).toEqual([]);
+      expect(env.GIT_TERMINAL_PROMPT).toBe('0');
+      const pairs = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
+        env[`GIT_CONFIG_KEY_${i}`],
+        env[`GIT_CONFIG_VALUE_${i}`],
+      ]);
+      expect(pairs).toContainEqual(['http.https://github.com/.extraHeader', `Authorization: Basic ${HEADER_VALUE}`]);
+      expect(pairs).toContainEqual(['credential.helper', '']);
+      expect(Object.keys(env).join('\n')).not.toContain(TOKEN);
+      expect(JSON.stringify(remoteGitEnv({ url: 'https://github.com/acme/app' }))).not.toMatch(/extraheader/i);
+    });
+  });
+
+  it('redacts the token and its header value from git output', () => {
+    const output = `fatal: ${TOKEN} rejected (Basic ${HEADER_VALUE})`;
+    const redacted = redactToken(output, TOKEN);
+    expect(redacted).not.toContain(TOKEN);
+    expect(redacted).not.toContain(HEADER_VALUE);
+    expect(redactToken(output, null)).toBe(output);
   });
 });
 
