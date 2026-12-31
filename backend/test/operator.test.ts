@@ -1,24 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { assertRequiredEnv } from '../src/config';
 import { db } from '../src/db/client';
-import { operatorSetupTokens, repositoryMembers, users } from '../src/db/schema';
+import { operatorSetupTokens, users } from '../src/db/schema';
 import { createApp } from '../src/http/app';
 import { issueOperatorSetupToken } from '../src/modules/auth/operator.service';
-import { initFixtureRepo, makeSandbox, removeSandbox } from './fixtures/git-repo';
 
 const app = createApp();
 const run = randomUUID().slice(0, 8);
 const PASSWORD = 'a-strong-password';
 
-const SETTINGS = ['LOXO_SIGNUP', 'LOXO_REPOSITORY_SOURCES', 'LOXO_REPOSITORY_CREATORS'] as const;
+const SETTINGS = ['LOXO_SIGNUP'] as const;
 const saved = Object.fromEntries(SETTINGS.map((key) => [key, process.env[key]]));
-
-let sandbox = '';
-let repoCount = 0;
 
 async function clearOperator(): Promise<void> {
   await db.update(users).set({ isOperator: false }).where(eq(users.isOperator, true));
@@ -37,17 +32,7 @@ function setup(body: Record<string, unknown>) {
   return request(app).post('/auth/setup').send(body);
 }
 
-async function fixtureRepo(): Promise<string> {
-  repoCount += 1;
-  return initFixtureRepo(path.join(sandbox, `repo-${repoCount}`), { 'README.md': '# operator\n' });
-}
-
-function createRepo(token: string, rootPath: string) {
-  return request(app).post('/api/repositories').set('Authorization', `Bearer ${token}`).send({ rootPath });
-}
-
 beforeAll(async () => {
-  sandbox = makeSandbox('operator');
   await clearOperator();
 });
 
@@ -60,7 +45,6 @@ afterEach(() => {
 
 afterAll(async () => {
   await clearOperator();
-  removeSandbox(sandbox);
 });
 
 describe('operator setup', () => {
@@ -145,56 +129,5 @@ describe('sign-up mode', () => {
   it('refuses to start with a setting it does not know', () => {
     process.env.LOXO_SIGNUP = 'closed';
     expect(() => assertRequiredEnv()).toThrow(/LOXO_SIGNUP/);
-    process.env.LOXO_SIGNUP = 'open';
-    process.env.LOXO_REPOSITORY_SOURCES = 'github,svn';
-    expect(() => assertRequiredEnv()).toThrow(/svn/);
-    process.env.LOXO_REPOSITORY_SOURCES = 'github';
-    process.env.LOXO_REPOSITORY_CREATORS = 'everyone';
-    expect(() => assertRequiredEnv()).toThrow(/LOXO_REPOSITORY_CREATORS/);
-  });
-});
-
-describe('repository creation', () => {
-  let operator: { id: string; token: string };
-  let person: { id: string; token: string };
-
-  beforeAll(async () => {
-    await clearOperator();
-    const token = await issueOperatorSetupToken();
-    const made = await setup({ token, email: `owner-${run}@operator.test`, password: PASSWORD, username: `owner${run}` });
-    operator = { id: made.body.user.id, token: made.body.token };
-    person = await register('plain');
-  });
-
-  it('lets only the operator create a repository by default', async () => {
-    process.env.LOXO_REPOSITORY_SOURCES = 'github,directory';
-    delete process.env.LOXO_REPOSITORY_CREATORS;
-    const refused = await createRepo(person.token, await fixtureRepo());
-    expect(refused.status).toBe(403);
-
-    const created = await createRepo(operator.token, await fixtureRepo());
-    expect(created.status).toBe(201);
-    const members = await db
-      .select({ userId: repositoryMembers.userId, role: repositoryMembers.role })
-      .from(repositoryMembers)
-      .where(eq(repositoryMembers.repositoryId, created.body.repository.id));
-    expect(members).toEqual([{ userId: operator.id, role: 'owner' }]);
-  });
-
-  it('registers a path once on the server, whoever registers it', async () => {
-    process.env.LOXO_REPOSITORY_SOURCES = 'github,directory';
-    process.env.LOXO_REPOSITORY_CREATORS = 'all';
-    const repo = await fixtureRepo();
-    expect((await createRepo(operator.token, repo)).status).toBe(201);
-    const twice = await createRepo(person.token, repo);
-    expect(twice.status).toBe(409);
-    expect(twice.body.code).toBe('repository_exists');
-  });
-
-  it('refuses a directory when only GitHub is enabled, even for the operator', async () => {
-    delete process.env.LOXO_REPOSITORY_SOURCES;
-    const res = await createRepo(operator.token, await fixtureRepo());
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe('source_not_enabled');
   });
 });

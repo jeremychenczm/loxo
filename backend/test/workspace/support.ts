@@ -4,8 +4,8 @@ import { expect } from 'vitest';
 import type { InvitableRole } from '../../src/db/schema';
 import { createApp } from '../../src/http/app';
 
-/** Shared by the workspace suites: one app in workspace mode and helpers that go through its HTTP API. */
-export const app = createApp('workspace');
+/** Shared by the workspace suites: one app and helpers that go through its HTTP API. */
+export const app = createApp();
 
 export interface TestUser {
   id: string;

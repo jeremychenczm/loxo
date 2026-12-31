@@ -20,7 +20,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  external: ['pg-native', 'bufferutil', 'utf-8-validate'],
+  external: ['pg-native'],
   // CommonJS dependencies inside an ES module bundle still call require.
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   logLevel: 'warning',

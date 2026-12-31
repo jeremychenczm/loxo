@@ -36,15 +36,10 @@ const config: Config = {
         seg: '0 1px 2px rgba(0,0,0,0.08)',
       },
       animation: {
-        bob: 'bob 3.6s ease-in-out infinite',
         blink: 'blink 1.1s steps(1) infinite',
         perch: 'perch 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both',
       },
       keyframes: {
-        bob: {
-          '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-4px)' },
-        },
         blink: {
           '50%': { opacity: '0' },
         },
@@ -55,7 +50,6 @@ const config: Config = {
       },
     },
   },
-  plugins: [require('@tailwindcss/typography')],
 };
 
 export default config;

@@ -1,10 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { guard } from '../../http/middleware/access';
-import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { badRequest, notFound } from '../../http/errors';
+import { accessOf, workspaceGuard, type WorkspaceRequest } from '../workspace/guard';
 import { authenticateUser, getUserById, registerUser } from './auth.service';
-import { config, type AppMode, type RepositorySource } from '../../config';
+import { config } from '../../config';
 import { completeOperatorSetup, operatorExists } from './operator.service';
 import { issueToken } from './tokens';
 
@@ -29,9 +28,7 @@ const setupSchema = z.object({
 
 export const authRouter = Router();
 
-const SOURCE_ORDER: readonly RepositorySource[] = ['github', 'directory'];
-
-authRouter.post('/register', guard, async (req, res, next) => {
+authRouter.post('/register', workspaceGuard, async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -44,7 +41,7 @@ authRouter.post('/register', guard, async (req, res, next) => {
   }
 });
 
-authRouter.post('/login', guard, async (req, res, next) => {
+authRouter.post('/login', workspaceGuard, async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -58,7 +55,7 @@ authRouter.post('/login', guard, async (req, res, next) => {
 });
 
 /** Creates the server operator with a setup token from the server log. */
-authRouter.post('/setup', guard, async (req, res, next) => {
+authRouter.post('/setup', workspaceGuard, async (req, res, next) => {
   try {
     const parsed = setupSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -71,26 +68,18 @@ authRouter.post('/setup', guard, async (req, res, next) => {
   }
 });
 
-/** Server settings the sign-up, setup and repository pages adapt to. */
-authRouter.get('/server', guard, async (req, res, next) => {
+/** Server settings the sign-up and setup pages adapt to. */
+authRouter.get('/server', workspaceGuard, async (_req, res, next) => {
   try {
-    const sources = config.repositorySources();
-    res.json({
-      // The mode this app serves; createApp may be given one other than LOXO_MODE.
-      mode: (req.app.locals.mode as AppMode | undefined) ?? config.mode(),
-      signup: config.signup(),
-      operatorExists: await operatorExists(),
-      repositorySources: SOURCE_ORDER.filter((source) => sources.has(source)),
-      repositoryCreators: config.repositoryCreators(),
-    });
+    res.json({ signup: config.signup(), operatorExists: await operatorExists() });
   } catch (error) {
     next(error);
   }
 });
 
-authRouter.get('/me', requireAuth, guard, async (req: AuthedRequest, res, next) => {
+authRouter.get('/me', workspaceGuard, async (req: WorkspaceRequest, res, next) => {
   try {
-    const user = await getUserById(req.auth!.userId);
+    const user = await getUserById(accessOf(req).actorId!);
     if (!user) throw notFound('User not found');
     res.json({ user });
   } catch (error) {

@@ -1,36 +1,28 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { config, type AppMode } from './config';
+import { config } from './config';
 import { closeDb } from './db/client';
 import { createApp } from './http/app';
 import { issueOperatorSetupToken } from './modules/auth/operator.service';
 
 export interface RunningServer {
   server: Server;
-  /**
-   * Graceful shutdown. In engine mode the runs in flight are handed off first,
-   * with HTTP still open; then connections and the database pool close.
-   */
+  /** Graceful shutdown: stops taking connections, then closes the database pool. */
   shutdown(): Promise<void>;
 }
 
-/** Starts the backend. Workspace mode starts none of the engine's background work. */
-export async function startServer(mode: AppMode, port: number = config.port): Promise<RunningServer> {
-  const app = createApp(mode);
-  const server = createServer(app);
-  const engine = mode === 'engine' ? (await import('./engine')).startEngine(server) : null;
+export async function startServer(port: number = config.port): Promise<RunningServer> {
+  const server = createServer(createApp());
 
   await new Promise<void>((resolve) => server.listen(port, resolve));
   const bound = (server.address() as AddressInfo).port;
-  console.log(`Loxo backend listening on http://localhost:${bound}${mode === 'workspace' ? ' (workspace mode)' : ''}`);
+  console.log(`Loxo backend listening on http://localhost:${bound}`);
   announceOperatorSetup();
 
   return {
     server,
     async shutdown() {
-      await engine?.drain();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await engine?.close();
       await closeDb();
     },
   };

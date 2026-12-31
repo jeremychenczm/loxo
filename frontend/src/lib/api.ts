@@ -43,6 +43,4 @@ export function login(input: { email: string; password: string }) {
   return apiFetch<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export const fetchMe = () => apiFetch<{ user: SessionUser }>('/auth/me').then((r) => r.user);
-
 export { apiFetch };

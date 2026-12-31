@@ -1,19 +1,13 @@
 import { assertRequiredEnv, config } from './config';
-import { configureEgressProxy } from './http/egress-proxy';
 import { startServer } from './server';
 
 assertRequiredEnv();
-configureEgressProxy();
 
-const running = await startServer(config.mode());
+const running = await startServer();
 
 let shuttingDown = false;
 
-/**
- * Graceful shutdown within a time budget. Past the budget the process exits
- * anyway, and runs it still held are recovered by another instance once their
- * leases lapse.
- */
+/** Graceful shutdown within a time budget; past the budget the process exits anyway. */
 async function shutdown(trigger: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;

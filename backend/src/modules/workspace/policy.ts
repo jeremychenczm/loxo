@@ -51,6 +51,11 @@ const view: WorkspaceRouteRule = { access: 'project', action: 'view' };
 const manageMembers: WorkspaceRouteRule = { access: 'project', action: 'manage_members' };
 
 export const WORKSPACE_ROUTE_RULES: Readonly<Record<string, WorkspaceRouteRule>> = {
+  'POST /auth/register': { access: 'public' },
+  'POST /auth/login': { access: 'public' },
+  'POST /auth/setup': { access: 'public' },
+  'GET /auth/server': { access: 'public' },
+  'GET /auth/me': signedIn,
   'GET /api/workspace/projects': signedIn,
   'POST /api/workspace/projects': signedIn,
   'GET /api/workspace/projects/:id': view,

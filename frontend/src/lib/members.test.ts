@@ -6,12 +6,11 @@ import {
   canManageMembers,
   grantableRoles,
   inviteLink,
-  invitePath,
   REPOSITORY_ROLES,
   sortMembers,
-  type Member,
   type RepositoryRole,
 } from './members';
+import { invitePath } from './auth-links';
 
 describe('grantableRoles', () => {
   it('lets the owner grant up to admin and an admin up to maintain', () => {
@@ -91,13 +90,7 @@ describe('invite links', () => {
 });
 
 describe('sortMembers', () => {
-  const member = (username: string, role: RepositoryRole): Member => ({
-    userId: username,
-    username,
-    role,
-    addedBy: null,
-    createdAt: '2026-12-01T00:00:00Z',
-  });
+  const member = (username: string, role: RepositoryRole) => ({ userId: username, username, role });
 
   it('puts the owner first, then higher roles, then names in order', () => {
     const sorted = sortMembers([

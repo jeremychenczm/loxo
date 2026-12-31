@@ -52,10 +52,10 @@ async function propose(project: TestProject, body: Record<string, unknown>): Pro
 }
 
 describe('the server info', () => {
-  it('says which mode the app serves', async () => {
+  it('gives the sign-up mode and whether the operator exists', async () => {
     const res = await request(app).get('/auth/server');
     expect(res.status).toBe(200);
-    expect(res.body.mode).toBe('workspace');
+    expect(res.body).toEqual({ signup: 'open', operatorExists: expect.any(Boolean) });
   });
 });
 

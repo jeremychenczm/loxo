@@ -1,6 +1,8 @@
-import { invitePath } from './members';
+export const HOME_PATH = '/projects';
 
-export const HOME_PATH = '/tasks';
+export function invitePath(token: string): string {
+  return `/invite/${encodeURIComponent(token)}`;
+}
 
 /**
  * A post-sign-in destination taken from the query string, kept only when it
@@ -41,7 +43,7 @@ export function signUpHref(inviteToken?: string | null): string {
   return inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : '/register';
 }
 
-/** Where a sign-in or sign-up lands: the invite being accepted, a safe `next`, or the board. */
+/** Where a sign-in or sign-up lands: the invite being accepted, a safe `next`, or the projects. */
 export function afterAuthPath({ invite, next }: { invite?: string | null; next?: string | null }): string {
   if (invite) return invitePath(invite);
   return safeNextPath(next) ?? HOME_PATH;

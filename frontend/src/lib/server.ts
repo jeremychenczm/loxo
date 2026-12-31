@@ -1,30 +1,16 @@
 import { useEffect, useState } from 'react';
 import { apiFetch, type AuthResponse } from './api';
 
-export type RepositorySource = 'github' | 'directory';
-
-/** Public facts about this server's sign-up and repository rules. */
+/** Public facts about this server's sign-up rules. */
 export interface ServerInfo {
-  /** `workspace` serves projects only; `engine` runs agents on the server. */
-  mode: 'engine' | 'workspace';
   signup: 'open' | 'invite';
   operatorExists: boolean;
-  repositorySources: RepositorySource[];
-  repositoryCreators: 'operator' | 'all';
 }
 
 export const fetchServerInfo = () => apiFetch<ServerInfo>('/auth/server');
 
 export const setupOperator = (input: { token: string; email: string; password: string; username?: string }) =>
   apiFetch<AuthResponse>('/auth/setup', { method: 'POST', body: JSON.stringify(input) });
-
-export function canAddRepositories(
-  user: { isOperator?: boolean } | null | undefined,
-  server: Pick<ServerInfo, 'repositoryCreators'> | null | undefined
-): boolean {
-  if (!user) return false;
-  return user.isOperator === true || server?.repositoryCreators === 'all';
-}
 
 let cached: Promise<ServerInfo> | null = null;
 

@@ -77,9 +77,7 @@ import {
 
 /**
  * HTTP routes of the shared workspace, mounted at /api/workspace. Every route
- * passes the workspace guard, whose rules live in ./policy. Code in this module
- * must not import the engine's modules; test/workspace/boundaries.test.ts
- * enforces it.
+ * passes the workspace guard, whose rules live in ./policy.
  */
 export const workspaceRouter = Router();
 

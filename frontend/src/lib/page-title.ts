@@ -10,7 +10,7 @@ export function pageTitle(title?: string | null): string {
 
 /**
  * Names the browser tab after the calling page while it is mounted. Pass null
- * until the page knows its name (for example while a task loads).
+ * until the page knows its name (for example while a project loads).
  */
 export function usePageTitle(title: string | null | undefined): void {
   useEffect(() => {

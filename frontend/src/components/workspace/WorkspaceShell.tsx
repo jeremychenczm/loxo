@@ -4,19 +4,19 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronRight, Folder, Menu, PanelLeft, Plus, Search, X } from 'lucide-react';
-import { AccountMenu } from '@/components/shell/Rail';
 import { IconButton } from '@/components/ui/Button';
 import { Logo } from '@/components/ui/Logo';
 import { cx } from '@/lib/cx';
 import { shortAge } from '@/lib/time';
 import { agentLabel, buildOverview, workShortNote } from '@/lib/workspace/overview';
 import type { Project, Work } from '@/lib/workspace/types';
+import { AccountMenu } from './AccountMenu';
 import { AgentFace, WorkStatusIcon } from './parts';
 import { useWorkspace, WorkspaceDataProvider } from './WorkspaceData';
 
 const SIDEBAR_OPEN_KEY = 'loxo.sidebarOpen';
 
-/** Paths the workspace serves; anything else, such as an engine page from an old link, goes to the projects. */
+/** Paths the app serves while signed in; anything else, such as an outdated link, goes to the projects. */
 const isWorkspacePath = (pathname: string) => pathname === '/projects' || pathname.startsWith('/projects/');
 
 function Rail({ onExpand }: { onExpand?: () => void }) {

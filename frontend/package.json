@@ -10,7 +10,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hello-pangea/dnd": "^18.0.1",
     "lucide-react": "^0.469.0",
     "next": "14.2.21",
     "react": "^18.3.1",
@@ -18,7 +17,6 @@
     "zustand": "^4.5.7"
   },
   "devDependencies": {
-    "@tailwindcss/typography": "^0.5.20",
     "@types/node": "^22.10.5",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

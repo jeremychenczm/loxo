@@ -4,7 +4,6 @@ import { db } from '../../db/client';
 import { users, type User } from '../../db/schema';
 import { config } from '../../config';
 import { conflict, HttpError, unauthorized } from '../../http/errors';
-import { isInviteUsable } from '../repositories/invites.service';
 import { isProjectInviteUsable } from '../workspace/invites.service';
 
 export const BCRYPT_ROUNDS = 10;
@@ -22,12 +21,12 @@ export function toPublic(user: User): PublicUser {
 
 async function holdsUsableInvite(token: string | undefined): Promise<boolean> {
   if (!token) return false;
-  return (await isInviteUsable(token)) || (await isProjectInviteUsable(token));
+  return isProjectInviteUsable(token);
 }
 
 /**
- * Opens an account. On an invite-only server the person must hold a
- * repository or project link that still works; signing up does not accept it.
+ * Opens an account. On an invite-only server the person must hold a project
+ * invitation link that still works; signing up does not accept it.
  */
 export async function registerUser(input: {
   email: string;

@@ -1,4 +1,4 @@
-# Images for a self-hosted Loxo server in workspace mode: `api` (the backend, its
+# Images for a self-hosted Loxo server: `api` (the backend, its
 # migrations and the packed CLI it hands out) and `web` (the Next.js server).
 # Build from the repository root:
 #   docker build -f deploy/Dockerfile --target api -t loxo-api .
@@ -20,7 +20,7 @@ RUN npm run build -w frontend
 
 FROM node:24-bookworm-slim AS api
 WORKDIR /app
-ENV NODE_ENV=production LOXO_MODE=workspace PORT=4000 \
+ENV NODE_ENV=production PORT=4000 \
     LOXO_MIGRATIONS_DIR=/app/drizzle LOXO_CLI_DIR=/app/cli
 COPY --from=build-api /src/backend/dist/ ./
 COPY --from=build-api /src/backend/drizzle ./drizzle

@@ -94,7 +94,6 @@ await remote(
     '    echo "POSTGRES_PASSWORD=$pw"',
     '    echo "DATABASE_URL=postgres://loxo:$pw@db:5432/loxo"',
     '    echo "JWT_SECRET=$(openssl rand -hex 32)"',
-    '    echo "SECRETS_KEY=$(openssl rand -base64 32)"',
     `    echo "CORS_ORIGIN=${settings.url}"`,
     `    echo "LOXO_PUBLIC_URL=${settings.url}"`,
     '    echo "LOXO_SIGNUP=invite"',

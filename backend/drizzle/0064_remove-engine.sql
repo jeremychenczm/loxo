@@ -1,0 +1,30 @@
+DROP TABLE "agents" CASCADE;--> statement-breakpoint
+DROP TABLE "approvals" CASCADE;--> statement-breakpoint
+DROP TABLE "candidates" CASCADE;--> statement-breakpoint
+DROP TABLE "change_snapshots" CASCADE;--> statement-breakpoint
+DROP TABLE "check_runs" CASCADE;--> statement-breakpoint
+DROP TABLE "control_plane_requests" CASCADE;--> statement-breakpoint
+DROP TABLE "crew_members" CASCADE;--> statement-breakpoint
+DROP TABLE "crews" CASCADE;--> statement-breakpoint
+DROP TABLE "dispatch_reports" CASCADE;--> statement-breakpoint
+DROP TABLE "dispatches" CASCADE;--> statement-breakpoint
+DROP TABLE "findings" CASCADE;--> statement-breakpoint
+DROP TABLE "human_requests" CASCADE;--> statement-breakpoint
+DROP TABLE "integrations" CASCADE;--> statement-breakpoint
+DROP TABLE "phase_transitions" CASCADE;--> statement-breakpoint
+DROP TABLE "plans" CASCADE;--> statement-breakpoint
+DROP TABLE "platform_ops" CASCADE;--> statement-breakpoint
+DROP TABLE "providers" CASCADE;--> statement-breakpoint
+DROP TABLE "repositories" CASCADE;--> statement-breakpoint
+DROP TABLE "repository_invites" CASCADE;--> statement-breakpoint
+DROP TABLE "repository_members" CASCADE;--> statement-breakpoint
+DROP TABLE "run_events" CASCADE;--> statement-breakpoint
+DROP TABLE "runs" CASCADE;--> statement-breakpoint
+DROP TABLE "signoffs" CASCADE;--> statement-breakpoint
+DROP TABLE "task_members" CASCADE;--> statement-breakpoint
+DROP TABLE "tasks" CASCADE;--> statement-breakpoint
+DROP TABLE "turns" CASCADE;--> statement-breakpoint
+DROP TABLE "work_packages" CASCADE;--> statement-breakpoint
+DROP TABLE "workspaces" CASCADE;--> statement-breakpoint
+ALTER TABLE "users" DROP COLUMN "task_counter";--> statement-breakpoint
+ALTER TABLE "users" DROP COLUMN "last_seen_at";

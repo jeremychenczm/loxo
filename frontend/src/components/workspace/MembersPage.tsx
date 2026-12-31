@@ -27,10 +27,7 @@ import { AgentFace, Dialog, FormError, GroupHeading } from './parts';
 import { ProjectFrame } from './ProjectFrame';
 import { useWorkspace, type ProjectData } from './WorkspaceData';
 
-/** Wording for member errors that differs on a project from a repository. */
 const MEMBER_ERRORS = {
-  use_leave: 'To remove yourself, use Leave project.',
-  owner_cannot_leave: 'The owner cannot leave the project.',
   member_not_found: 'This person is no longer a member. The list now shows who is.',
 };
 

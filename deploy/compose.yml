@@ -1,4 +1,4 @@
-# Loxo in workspace mode behind a shared reverse proxy. The database stays on the
+# Loxo behind a shared reverse proxy. The database stays on the
 # project's own network; only api and web join the proxy's external `edge`
 # network, under the names the proxy forwards to. Nothing publishes a port.
 # Secrets come from .env.local next to this file (see deploy/README.md).

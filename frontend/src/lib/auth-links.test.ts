@@ -2,21 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { afterAuthPath, HOME_PATH, inviteTokenFromPath, safeNextPath, signInHref, signUpHref } from './auth-links';
 
 describe('safeNextPath', () => {
-  it.each(['/invite/abc', '/tasks?repo=r1', '/repositories/r1', '/tasks#top'])('keeps the site path %s', (path) => {
+  it.each(['/invite/abc', '/projects?view=all', '/projects/p1/files', '/projects#top'])('keeps the site path %s', (path) => {
     expect(safeNextPath(path)).toBe(path);
   });
 
   it.each([
     null,
     '',
-    'tasks',
+    'projects',
     'https://evil.example',
     '//evil.example',
     '//evil.example/invite/abc',
     '/\\evil.example',
     '/\\/evil.example',
     'javascript:alert(1)',
-    '/tasks\nSet-Cookie: x',
+    '/projects\nSet-Cookie: x',
     '/\tevil',
     `/${'a'.repeat(3000)}`,
   ])('drops %j', (value) => {
@@ -38,7 +38,7 @@ describe('inviteTokenFromPath', () => {
   it('ignores other paths', () => {
     expect(inviteTokenFromPath('/invite/')).toBeNull();
     expect(inviteTokenFromPath('/invite/abc/extra')).toBeNull();
-    expect(inviteTokenFromPath('/tasks')).toBeNull();
+    expect(inviteTokenFromPath('/projects')).toBeNull();
     expect(inviteTokenFromPath(null)).toBeNull();
     expect(inviteTokenFromPath('/invite/%E0%A4%A')).toBeNull();
   });
@@ -57,9 +57,10 @@ describe('auth links', () => {
     expect(signUpHref(null)).toBe('/register');
   });
 
-  it('lands on the invite first, then a safe next, then the board', () => {
-    expect(afterAuthPath({ invite: 'tok', next: '/repositories' })).toBe('/invite/tok');
-    expect(afterAuthPath({ next: '/repositories/r1' })).toBe('/repositories/r1');
+  it('lands on the invite first, then a safe next, then the projects', () => {
+    expect(afterAuthPath({ invite: 'tok', next: '/projects/p1' })).toBe('/invite/tok');
+    expect(afterAuthPath({ next: '/projects/p1' })).toBe('/projects/p1');
+    expect(HOME_PATH).toBe('/projects');
     expect(afterAuthPath({ next: 'https://evil.example' })).toBe(HOME_PATH);
     expect(afterAuthPath({})).toBe(HOME_PATH);
   });

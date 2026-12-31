@@ -7,7 +7,7 @@ is enough: the three containers here stay under 650 MB together.
 ## What runs
 
 - `db`: Postgres 16 on the project's own network.
-- `api`: the backend in workspace mode. It applies migrations on deploy and
+- `api`: the backend. It applies migrations on deploy and
   hands out the packed `loxo` CLI at `/cli/<file>`, which the connect command
   on the web installs with `npx`.
 - `web`: the Next.js server. It calls the API on its own origin.

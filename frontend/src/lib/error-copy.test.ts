@@ -5,16 +5,10 @@ import { errorMessage, isDeadInvite } from './error-copy';
 describe('errorMessage', () => {
   it('replaces known codes with plain wording', () => {
     expect(errorMessage(new ApiError(403, 'signup_closed', 'Sign-up on this server needs an invitation link'))).toBe(
-      'Sign-up on this server needs an invite link. Ask a repository admin to send you one.'
+      'Sign-up on this server needs an invite link. Ask a project admin to send you one.'
     );
     expect(errorMessage(new ApiError(410, 'invite_expired', 'gone'))).toMatch(/has expired/);
-    expect(errorMessage(new ApiError(409, 'owner_cannot_leave', 'x'))).toBe('The owner cannot leave the repository.');
-  });
-
-  it('shows the server message for a failed clone, which already names the reason', () => {
-    expect(
-      errorMessage(new ApiError(422, 'clone_failed', 'Could not clone the repository: access was denied'))
-    ).toBe('Could not clone the repository: access was denied');
+    expect(errorMessage(new ApiError(409, 'owner_cannot_leave', 'x'))).toBe('The owner cannot leave the project.');
   });
 
   it('shows the server message for codes it does not know', () => {
@@ -24,8 +18,8 @@ describe('errorMessage', () => {
   });
 
   it('falls back when the server sent nothing useful', () => {
-    expect(errorMessage(new ApiError(500, 'unknown', 'Request failed'), 'Could not add the repository.')).toBe(
-      'Could not add the repository.'
+    expect(errorMessage(new ApiError(500, 'unknown', 'Request failed'), 'Could not create the project.')).toBe(
+      'Could not create the project.'
     );
     expect(errorMessage(new Error('boom'), 'Fallback.')).toBe('Fallback.');
   });
@@ -37,8 +31,8 @@ describe('errorMessage', () => {
   it('lets a page reword a code for its own context', () => {
     const err = new ApiError(403, 'forbidden', 'Forbidden');
     expect(errorMessage(err)).toBe('Your role does not allow this.');
-    expect(errorMessage(err, undefined, { forbidden: 'Only the server operator can add repositories.' })).toBe(
-      'Only the server operator can add repositories.'
+    expect(errorMessage(err, undefined, { forbidden: 'Only project admins can invite people.' })).toBe(
+      'Only project admins can invite people.'
     );
   });
 });
