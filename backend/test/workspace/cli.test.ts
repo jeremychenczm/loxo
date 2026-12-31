@@ -309,7 +309,8 @@ describe('loxo connect', startsProcesses, () => {
     inWorktree = false;
     expect((await s.cli('connect', code, '--server', serverUrl, '--client', 'codex')).code).toBe(0);
     const state = s.state();
-    state.connections[0].repoRoot = `${state.connections[0].repoRoot}-worktree`;
+    const made = state.connections[0]!;
+    made.repoRoot = `${made.repoRoot}-worktree`;
     fs.writeFileSync(path.join(s.home, 'connections.json'), JSON.stringify(state));
     inWorktree = true;
     const reported = await s.cli('status');
