@@ -12,7 +12,10 @@ import { AuthAlert, AuthFooter, AuthFrame, AuthLink } from './AuthFrame';
 
 const MIN_PASSWORD = 8;
 
-/** Makes the first operator of a fresh server, with the setup token printed in the server log. */
+/**
+ * Makes the first operator of a fresh server, with the setup token printed in
+ * the server log. On a workspace server that is simply its first account.
+ */
 export function SetupForm() {
   const router = useRouter();
   const setSession = useAuthStore((s) => s.setSession);
@@ -26,10 +29,18 @@ export function SetupForm() {
   usePageTitle('Set up this server');
 
   if (!info && !failed) return null;
+  const workspace = info?.mode === 'workspace';
 
   if (info?.operatorExists) {
     return (
-      <AuthFrame title="This server is set up" subtitle="It already has an operator. Sign in with your account instead.">
+      <AuthFrame
+        title="This server is set up"
+        subtitle={
+          workspace
+            ? 'It already has its first account. Sign in with yours instead.'
+            : 'It already has an operator. Sign in with your account instead.'
+        }
+      >
         <LinkButton href="/login" variant="primary" className="mt-8 h-11 w-full text-ui">
           Sign in
         </LinkButton>
@@ -62,7 +73,7 @@ export function SetupForm() {
       });
       forgetServerInfo();
       setSession(result.token, result.user);
-      router.replace('/repositories/new');
+      router.replace(workspace ? '/projects/new' : '/repositories/new');
     } catch (err) {
       setError(
         errorMessage(err, 'Could not set up the server. Try again.', {
@@ -76,7 +87,11 @@ export function SetupForm() {
   return (
     <AuthFrame
       title="Set up this server"
-      subtitle="Become its operator. The operator adds repositories and chooses who owns them."
+      subtitle={
+        workspace
+          ? 'Create its first account. Everyone else joins through an invite link from one of your projects.'
+          : 'Become its operator. The operator adds repositories and chooses who owns them.'
+      }
     >
       <form onSubmit={onSubmit} noValidate className="mt-8 flex flex-col gap-4">
         <Field label="Setup token" hint="Printed in the server log when Loxo starts. It works once.">

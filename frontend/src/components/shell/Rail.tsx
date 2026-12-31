@@ -45,7 +45,7 @@ function RailLink({
   );
 }
 
-function AccountMenu() {
+export function AccountMenu() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
   const [open, setOpen] = useState(false);

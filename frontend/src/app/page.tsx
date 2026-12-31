@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { LinkButton } from '@/components/ui/Button';
 import { Logo } from '@/components/ui/Logo';
 import { CREATURES, creatureSrc } from '@/lib/avatars';
+import { useServerInfo } from '@/lib/server';
 import { useAuthStore } from '@/store/auth';
 
 const STEPS = [
@@ -18,9 +19,11 @@ export default function HomePage() {
   const router = useRouter();
   const { token, hasHydrated } = useAuthStore();
 
+  const { info } = useServerInfo();
+
   useEffect(() => {
-    if (hasHydrated && token) router.replace('/tasks');
-  }, [hasHydrated, token, router]);
+    if (hasHydrated && token && info) router.replace(info.mode === 'workspace' ? '/projects' : '/tasks');
+  }, [hasHydrated, token, info, router]);
 
   if (!hasHydrated || token) return null;
 

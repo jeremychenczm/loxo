@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { cx } from '@/lib/cx';
 
+/** A row of mutually exclusive options; a null value shows none chosen yet. */
 export function Segmented<T extends string>({
   options,
   value,
@@ -10,7 +11,7 @@ export function Segmented<T extends string>({
   label,
 }: {
   options: ReadonlyArray<{ value: T; label: string; icon?: ReactNode }>;
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   label: string;
 }) {

@@ -5,6 +5,8 @@ export type RepositorySource = 'github' | 'directory';
 
 /** Public facts about this server's sign-up and repository rules. */
 export interface ServerInfo {
+  /** `workspace` serves projects only; `engine` runs agents on the server. */
+  mode: 'engine' | 'workspace';
   signup: 'open' | 'invite';
   operatorExists: boolean;
   repositorySources: RepositorySource[];

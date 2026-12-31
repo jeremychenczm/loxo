@@ -7,9 +7,10 @@ import { Field, Input } from '@/components/ui/Field';
 import { login, register } from '@/lib/api';
 import { afterAuthPath, inviteTokenFromPath, signInHref, signUpHref } from '@/lib/auth-links';
 import { errorMessage, isDeadInvite } from '@/lib/error-copy';
-import { fetchInvitePreview, invitePath, type InvitePreview } from '@/lib/members';
+import { fetchInvitePreview, invitePath } from '@/lib/members';
 import { usePageTitle } from '@/lib/page-title';
 import { useServerInfo } from '@/lib/server';
+import { fetchProjectInvite } from '@/lib/workspace/api';
 import { useAuthStore } from '@/store/auth';
 import { AuthAlert, AuthFooter, AuthFrame, AuthLink } from './AuthFrame';
 
@@ -18,7 +19,8 @@ const MIN_PASSWORD = 8;
 type InviteState =
   | { status: 'none' }
   | { status: 'loading' }
-  | { status: 'ok'; preview: InvitePreview }
+  /** `joining` names the repository or project the link opens. */
+  | { status: 'ok'; joining: string }
   /** The link cannot be used; the account is created without it. */
   | { status: 'dead'; message: string }
   /** The preview failed for another reason; the server still checks the token on sign-up. */
@@ -49,18 +51,24 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     if (token && user) router.replace(destination);
   }, [token, user, router, destination]);
 
+  // A workspace server invites to projects, an engine server to repositories.
+  const serverMode = server?.mode ?? (serverUnknown ? 'engine' : null);
   useEffect(() => {
-    if (!isRegister || !inviteToken) return;
+    if (!isRegister || !inviteToken || !serverMode) return;
     let current = true;
-    fetchInvitePreview(inviteToken).then(
-      (preview) => current && setInvite({ status: 'ok', preview }),
+    const preview =
+      serverMode === 'workspace'
+        ? fetchProjectInvite(inviteToken).then((p) => p.project.name)
+        : fetchInvitePreview(inviteToken).then((p) => p.repository.name);
+    preview.then(
+      (joining) => current && setInvite({ status: 'ok', joining }),
       (err: unknown) =>
         current && setInvite(isDeadInvite(err) ? { status: 'dead', message: errorMessage(err) } : { status: 'unknown' })
     );
     return () => {
       current = false;
     };
-  }, [isRegister, inviteToken]);
+  }, [isRegister, inviteToken, serverMode]);
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -110,7 +118,9 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         subtitle={
           dead
             ? invite.message
-            : 'This server only accepts new accounts through an invite link. Ask a repository admin to send you one, then open it.'
+            : `This server only accepts new accounts through an invite link. Ask ${
+                server?.mode === 'workspace' ? 'a project admin' : 'a repository admin'
+              } to send you one, then open it.`
         }
       >
         <AuthFooter>
@@ -120,7 +130,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     );
   }
 
-  const repositoryName = invite.status === 'ok' ? invite.preview.repository.name : null;
+  const repositoryName = invite.status === 'ok' ? invite.joining : null;
   const subtitle = isRegister
     ? repositoryName
       ? `Create an account to join ${repositoryName}.`
