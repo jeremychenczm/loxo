@@ -1,0 +1,61 @@
+# Loxo in workspace mode behind a shared reverse proxy. The database stays on the
+# project's own network; only api and web join the proxy's external `edge`
+# network, under the names the proxy forwards to. Nothing publishes a port.
+# Secrets come from .env.local next to this file (see deploy/README.md).
+name: loxo
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: .env.local
+    environment:
+      POSTGRES_USER: loxo
+      POSTGRES_DB: loxo
+    # Sized for a small shared server.
+    command: >-
+      postgres -c shared_buffers=32MB -c max_connections=20 -c work_mem=2MB
+      -c maintenance_work_mem=16MB -c effective_cache_size=128MB
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loxo -d loxo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+    mem_limit: 192m
+
+  api:
+    image: loxo-api:latest
+    restart: unless-stopped
+    env_file: .env.local
+    environment:
+      DB_POOL_MAX: "5"
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    networks:
+      internal: {}
+      edge:
+        aliases: [loxo-api]
+    mem_limit: 256m
+
+  web:
+    image: loxo-web:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/frontend/.next/cache:uid=1000,gid=1000
+    networks:
+      edge:
+        aliases: [loxo-web]
+    mem_limit: 192m
+
+networks:
+  internal: {}
+  edge:
+    external: true
