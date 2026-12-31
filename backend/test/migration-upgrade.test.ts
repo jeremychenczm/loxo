@@ -215,9 +215,15 @@ describe('migration upgrade from the pre-reshape schema', () => {
     expect(repositories).toHaveLength(0);
     const legacy = await q(
       `SELECT table_name FROM information_schema.tables
-       WHERE table_name IN ('projects', 'project_agents', 'project_repositories')`
+       WHERE table_name IN ('project_agents', 'project_repositories')`
     );
     expect(legacy).toHaveLength(0);
+    // Workspace projects (0057) reuse the table name; the grouping table from 0006 must still be gone.
+    const legacyProjectColumns = await q(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_name = 'projects' AND column_name IN ('user_id', 'description')`
+    );
+    expect(legacyProjectColumns).toHaveLength(0);
   });
 
   it('drops the legacy grouping storage', async () => {

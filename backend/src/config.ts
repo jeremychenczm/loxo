@@ -21,8 +21,16 @@ function oneOf<T extends string>(name: string, allowed: readonly T[], fallback: 
 export type RepositorySource = 'github' | 'directory';
 const REPOSITORY_SOURCES: readonly RepositorySource[] = ['github', 'directory'];
 
+/**
+ * `engine` runs agents on this server through the team workflow. `workspace`
+ * only coordinates agents that run on members' own computers, so none of the
+ * engine's routes or background work start.
+ */
+export type AppMode = 'engine' | 'workspace';
+
 export const config = {
   port: Number(process.env.PORT ?? 4000),
+  mode: (): AppMode => oneOf('LOXO_MODE', ['engine', 'workspace'] as const, 'engine'),
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5434/swarmdev',
   dbPoolMax: Number(process.env.DB_POOL_MAX ?? 20),
   /** How long a query waits for a free pool connection before failing instead of hanging. */
@@ -65,6 +73,26 @@ export const config = {
     .filter(Boolean),
   jwtSecret: () => required('JWT_SECRET'),
   secretsKey: () => required('SECRETS_KEY'),
+  /**
+   * The address members' computers reach this server at, used in the connect
+   * command the web shows. Unset, the address the request came in on is used.
+   */
+  publicUrl: (): string | null => process.env.LOXO_PUBLIC_URL?.trim().replace(/\/+$/, '') || null,
+  /**
+   * The address people open the web at, for links the CLI prints. Unset, the
+   * public URL (one origin serves both), else the first CORS origin, which is
+   * where the web runs in development.
+   */
+  webUrl: (): string | null =>
+    process.env.LOXO_WEB_URL?.trim().replace(/\/+$/, '') ||
+    config.publicUrl() ||
+    config.corsOrigins.find((origin) => origin !== '*') ||
+    null,
+  /**
+   * Where the packed CLI this server hands out lives (`npm run build -w
+   * packages/cli` writes it). Relative paths start at the working directory.
+   */
+  cliDir: (): string => path.resolve(process.env.LOXO_CLI_DIR?.trim() || path.join('..', 'packages', 'cli', 'dist')),
   /** Control-plane URL handed to agent runtimes; override when agents run off-host. */
   mcpUrl: () =>
     process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${Number(process.env.PORT ?? 4000)}/mcp`,
@@ -115,6 +143,7 @@ export const config = {
 
 /** Fails fast at boot; individual modules use the lazy getters above. */
 export function assertRequiredEnv(): void {
+  config.mode();
   config.jwtSecret();
   config.secretsKey();
   config.signup();

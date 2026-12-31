@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:workspace": "vitest run test/workspace",
     "test:coverage": "vitest run --coverage",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -33,6 +34,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@swarmdev/cli": "*",
     "@swarmdev/fake-agent": "*",
     "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",

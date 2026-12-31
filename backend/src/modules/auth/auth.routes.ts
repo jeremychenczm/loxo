@@ -4,7 +4,7 @@ import { guard } from '../../http/middleware/access';
 import { requireAuth, type AuthedRequest } from '../../http/middleware/auth';
 import { badRequest, notFound } from '../../http/errors';
 import { authenticateUser, getUserById, registerUser } from './auth.service';
-import { config, type RepositorySource } from '../../config';
+import { config, type AppMode, type RepositorySource } from '../../config';
 import { completeOperatorSetup, operatorExists } from './operator.service';
 import { issueToken } from './tokens';
 
@@ -72,10 +72,12 @@ authRouter.post('/setup', guard, async (req, res, next) => {
 });
 
 /** Server settings the sign-up, setup and repository pages adapt to. */
-authRouter.get('/server', guard, async (_req, res, next) => {
+authRouter.get('/server', guard, async (req, res, next) => {
   try {
     const sources = config.repositorySources();
     res.json({
+      // The mode this app serves; createApp may be given one other than LOXO_MODE.
+      mode: (req.app.locals.mode as AppMode | undefined) ?? config.mode(),
       signup: config.signup(),
       operatorExists: await operatorExists(),
       repositorySources: SOURCE_ORDER.filter((source) => sources.has(source)),

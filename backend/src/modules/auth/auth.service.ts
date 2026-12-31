@@ -5,6 +5,7 @@ import { users, type User } from '../../db/schema';
 import { config } from '../../config';
 import { conflict, HttpError, unauthorized } from '../../http/errors';
 import { isInviteUsable } from '../repositories/invites.service';
+import { isProjectInviteUsable } from '../workspace/invites.service';
 
 export const BCRYPT_ROUNDS = 10;
 
@@ -19,9 +20,14 @@ export function toPublic(user: User): PublicUser {
   return { id: user.id, email: user.email, username: user.username, isOperator: user.isOperator };
 }
 
+async function holdsUsableInvite(token: string | undefined): Promise<boolean> {
+  if (!token) return false;
+  return (await isInviteUsable(token)) || (await isProjectInviteUsable(token));
+}
+
 /**
- * Opens an account. On an invite-only server the person must hold a link
- * that still works; signing up does not accept it.
+ * Opens an account. On an invite-only server the person must hold a
+ * repository or project link that still works; signing up does not accept it.
  */
 export async function registerUser(input: {
   email: string;
@@ -29,7 +35,7 @@ export async function registerUser(input: {
   password: string;
   inviteToken?: string;
 }): Promise<PublicUser> {
-  if (config.signup() === 'invite' && !(input.inviteToken && (await isInviteUsable(input.inviteToken)))) {
+  if (config.signup() === 'invite' && !(await holdsUsableInvite(input.inviteToken))) {
     throw new HttpError(403, 'signup_closed', 'Sign-up on this server needs an invitation link');
   }
   const [byEmail] = await db.select().from(users).where(eq(users.email, input.email)).limit(1);

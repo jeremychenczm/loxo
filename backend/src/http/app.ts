@@ -1,6 +1,6 @@
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { config } from '../config';
+import { config, type AppMode } from '../config';
 import { agentsRouter } from '../modules/agents/agents.routes';
 import { authRouter } from '../modules/auth/auth.routes';
 import { crewsRouter } from '../modules/crews/crews.routes';
@@ -12,6 +12,8 @@ import { inviteLinksRouter } from '../modules/repositories/invites.routes';
 import { runsRouter } from '../modules/runs/runs.routes';
 import { handleMcpRequest } from '../modules/control-plane/mcp-server';
 import { providersRouter } from '../modules/providers/providers.routes';
+import { workspaceRouter } from '../modules/workspace/workspace.routes';
+import { serveCli } from './cli-download';
 import { HttpError } from './errors';
 
 /** Routers by mount path; the access policy has a rule for every route they serve. */
@@ -28,8 +30,15 @@ export const API_MOUNTS: ReadonlyArray<readonly [string, express.Router]> = [
   ['/api/human-requests', humanRequestsRouter],
 ];
 
-export function createApp(): express.Express {
+/** Routers served in workspace mode; the access policy covers them the same way. */
+export const WORKSPACE_API_MOUNTS: ReadonlyArray<readonly [string, express.Router]> = [
+  ['/auth', authRouter],
+  ['/api/workspace', workspaceRouter],
+];
+
+export function createApp(mode: AppMode = config.mode()): express.Express {
   const app = express();
+  app.locals.mode = mode;
 
   app.use(
     cors({
@@ -49,21 +58,24 @@ export function createApp(): express.Express {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  for (const [path, router] of API_MOUNTS) app.use(path, router);
+  for (const [path, router] of mode === 'workspace' ? WORKSPACE_API_MOUNTS : API_MOUNTS) app.use(path, router);
+  if (mode === 'workspace') serveCli(app);
 
-  // Agent control plane; authenticated by per-run tokens, not user JWTs.
-  app
-    .route('/mcp')
-    .post((req, res, next) => {
-      handleMcpRequest(req, res).catch(next);
-    })
-    .all((_req, res) => {
-      res.status(405).json({
-        jsonrpc: '2.0',
-        error: { code: -32000, message: 'Method not allowed' },
-        id: null,
+  if (mode === 'engine') {
+    // Agent control plane; authenticated by per-run tokens, not user JWTs.
+    app
+      .route('/mcp')
+      .post((req, res, next) => {
+        handleMcpRequest(req, res).catch(next);
+      })
+      .all((_req, res) => {
+        res.status(405).json({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Method not allowed' },
+          id: null,
+        });
       });
-    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'not_found', message: 'Route not found' });

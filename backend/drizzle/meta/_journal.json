@@ -400,6 +400,55 @@
       "when": 1797895835150,
       "tag": "0056_team-repositories",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797998383283,
+      "tag": "0057_workspace-projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798001643635,
+      "tag": "0058_workspace-ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798005179443,
+      "tag": "0059_workspace-work",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798008941884,
+      "tag": "0060_workspace-decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798245254373,
+      "tag": "0061_workspace-hooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798261551822,
+      "tag": "0062_workspace-files",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798334486981,
+      "tag": "0063_workspace-receipts",
+      "breakpoints": true
     }
   ]
 }
