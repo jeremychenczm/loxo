@@ -1,0 +1,14 @@
+# Site block for a Caddy that fronts the `edge` network (replace the domain).
+# The backend answers /api, /auth, /cli and /health; everything else is the web.
+# API responses stay uncompressed so streamed MCP replies are not buffered.
+loxo.example.com {
+	header X-Robots-Tag "noindex, nofollow"
+	@api path /api/* /auth/* /cli/* /health
+	handle @api {
+		reverse_proxy loxo-api:4000
+	}
+	handle {
+		encode zstd gzip
+		reverse_proxy loxo-web:3000
+	}
+}

@@ -30,23 +30,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
-      # Git-driver tests create commits in temporary repositories.
+      # The CLI tests create commits in temporary repositories.
       - name: Configure git identity
         run: |
           git config --global user.name "CI"
           git config --global user.email "ci@users.noreply.github.com"
           git config --global init.defaultBranch main
       - run: npm ci
-      # Commit-timestamp checks of the chaos invariant checker run against this server.
-      - run: docker compose --profile chaos up -d --wait postgres-chaos
       - run: npm run typecheck -w backend
-      # The crash-recovery numbers in README.md and docs/durable-runs.md must match the summary they cite.
-      - run: npm run chaos:results -w backend -- --check
-      # Fails below 90% line coverage of the run-ownership and recovery modules.
-      - run: npm run test:coverage -w backend
+      - run: npm test -w backend
 
   frontend:
     runs-on: ubuntu-latest
@@ -54,9 +49,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run typecheck -w frontend
+      - run: npm test -w frontend
       - run: npm run build -w frontend

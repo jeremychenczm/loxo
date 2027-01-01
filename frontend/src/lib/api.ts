@@ -32,7 +32,7 @@ export interface AuthResponse {
   token: string;
 }
 
-export function register(input: { email: string; username: string; password: string }) {
+export function register(input: { email: string; username: string; password: string; inviteToken?: string }) {
   return apiFetch<AuthResponse>('/auth/register', {
     method: 'POST',
     body: JSON.stringify(input),

@@ -1,0 +1,22 @@
+# Everything the images do not need, and nothing private.
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.claude
+.agents
+docs-internal
+results
+backend/data
+DEV_LOG.md
+QA_LOG.md
+CLAUDE.md
+AGENTS.md
+/*.png
+/*.PNG
+deploy/*.local

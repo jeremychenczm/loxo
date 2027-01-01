@@ -1,48 +1,17 @@
-import { createServer } from 'node:http';
 import { assertRequiredEnv, config } from './config';
-import { closeDb } from './db/client';
-import { describeArmedFaults } from './modules/ownership/crash-points';
-import { runLeases } from './modules/ownership/lease';
-import { startReconciler } from './modules/ownership/reconciler';
-import { workshopGitReady } from './modules/workshop/platform-ops';
-import { handOffActiveRuns } from './modules/runs/wake';
-import { configureEgressProxy } from './http/egress-proxy';
-import { createApp } from './http/app';
-import { attachWsGateway } from './ws/gateway';
+import { startServer } from './server';
 
 assertRequiredEnv();
-configureEgressProxy();
 
-const faults = describeArmedFaults();
-if (faults) console.warn(`Fault injection armed: ${faults}`);
-
-const app = createApp();
-const server = createServer(app);
-const gateway = attachWsGateway(server);
-
-server.listen(config.port, () => {
-  console.log(`Loxo backend listening on http://localhost:${config.port}`);
-  void workshopGitReady().then((ready) => {
-    if (!ready) console.warn('git 2.38 or later is required for workshops on a repository; they will be refused');
-  });
-});
-
-// Takes over runs whose owner died (this process included) and promotes waiting runs.
-const stopReconciler = startReconciler(runLeases);
+const running = await startServer();
 
 let shuttingDown = false;
 
-/**
- * Graceful shutdown: stop starting runs, hand off the ones in flight (see
- * handOffActiveRuns), then close connections. HTTP stays open until the
- * handoffs are done, since agents reach the control plane through it. Past
- * the budget the process exits anyway, and runs it still held are recovered
- * by another instance once their leases lapse.
- */
+/** Graceful shutdown within a time budget; past the budget the process exits anyway. */
 async function shutdown(trigger: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`Received ${trigger}, handing off runs and shutting down`);
+  console.log(`Received ${trigger}, shutting down`);
 
   const forceExit = setTimeout(() => {
     console.error('Shutdown timed out, exiting');
@@ -51,13 +20,7 @@ async function shutdown(trigger: string): Promise<void> {
   forceExit.unref();
 
   try {
-    runLeases.drain();
-    await stopReconciler();
-    await handOffActiveRuns();
-    await gateway.shutdown();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await runLeases.stop();
-    await closeDb();
+    await running.shutdown();
     process.exit(0);
   } catch (error) {
     console.error('Shutdown error:', error);

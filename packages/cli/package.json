@@ -1,0 +1,17 @@
+{
+  "name": "@swarmdev/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The loxo command: connects a member's coding agent to a Loxo project from their own computer.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsx scripts/build.ts"
+  },
+  "devDependencies": {
+    "@swarmdev/shared": "*",
+    "esbuild": "^0.19.12",
+    "tsx": "^4.19.2"
+  }
+}

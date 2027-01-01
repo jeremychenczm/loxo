@@ -2,25 +2,41 @@ import bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { users, type User } from '../../db/schema';
-import { conflict, unauthorized } from '../../http/errors';
+import { config } from '../../config';
+import { conflict, HttpError, unauthorized } from '../../http/errors';
+import { isProjectInviteUsable } from '../workspace/invites.service';
 
-const BCRYPT_ROUNDS = 10;
+export const BCRYPT_ROUNDS = 10;
 
 export interface PublicUser {
   id: string;
   email: string;
   username: string;
+  isOperator: boolean;
 }
 
-function toPublic(user: User): PublicUser {
-  return { id: user.id, email: user.email, username: user.username };
+export function toPublic(user: User): PublicUser {
+  return { id: user.id, email: user.email, username: user.username, isOperator: user.isOperator };
 }
 
+async function holdsUsableInvite(token: string | undefined): Promise<boolean> {
+  if (!token) return false;
+  return isProjectInviteUsable(token);
+}
+
+/**
+ * Opens an account. On an invite-only server the person must hold a project
+ * invitation link that still works; signing up does not accept it.
+ */
 export async function registerUser(input: {
   email: string;
   username: string;
   password: string;
+  inviteToken?: string;
 }): Promise<PublicUser> {
+  if (config.signup() === 'invite' && !(await holdsUsableInvite(input.inviteToken))) {
+    throw new HttpError(403, 'signup_closed', 'Sign-up on this server needs an invitation link');
+  }
   const [byEmail] = await db.select().from(users).where(eq(users.email, input.email)).limit(1);
   if (byEmail) throw conflict('email_taken', 'Email is already registered');
 

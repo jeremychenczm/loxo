@@ -1,68 +1,36 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
-import { PixelButton } from '@/components/ui/PixelButton';
-import { PixelInput } from '@/components/ui/PixelInput';
-import { BrandMark } from '@/components/layout/Header';
-import { ApiError, login, register } from '@/lib/api';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Button } from '@/components/ui/Button';
+import { Field, Input } from '@/components/ui/Field';
+import { login, register } from '@/lib/api';
+import { afterAuthPath, invitePath, inviteTokenFromPath, signInHref, signUpHref } from '@/lib/auth-links';
+import { errorMessage, isDeadInvite } from '@/lib/error-copy';
+import { usePageTitle } from '@/lib/page-title';
+import { useServerInfo } from '@/lib/server';
+import { fetchProjectInvite } from '@/lib/workspace/api';
 import { useAuthStore } from '@/store/auth';
+import { AuthAlert, AuthFooter, AuthFrame, AuthLink } from './AuthFrame';
 
-function PixelStar({ className, style }: { className?: string; style?: React.CSSProperties }) {
-  return (
-    <svg viewBox="0 0 16 16" className={className} style={style} xmlns="http://www.w3.org/2000/svg">
-      <rect x="7" y="0" width="2" height="16" fill="#111111" />
-      <rect x="0" y="7" width="16" height="2" fill="#111111" />
-      <rect x="2" y="2" width="2" height="2" fill="#111111" />
-      <rect x="12" y="2" width="2" height="2" fill="#111111" />
-      <rect x="2" y="12" width="2" height="2" fill="#111111" />
-      <rect x="12" y="12" width="2" height="2" fill="#111111" />
-    </svg>
-  );
-}
+const MIN_PASSWORD = 8;
 
-function FloatingMark({
-  top,
-  left,
-  right,
-  delay,
-  tone,
-}: {
-  top: string;
-  left?: string;
-  right?: string;
-  delay: number;
-  tone: string;
-}) {
-  return (
-    <motion.div
-      className="absolute"
-      style={{ top, left, right }}
-      animate={{ y: [0, -10, 0], opacity: [0.35, 0.6, 0.35] }}
-      transition={{ duration: 3.5, repeat: Infinity, delay, ease: 'easeInOut' }}
-    >
-      <span className={`flex h-9 w-9 items-center justify-center border border-pixel-line ${tone}`}>
-        <BrandMark className="h-5 w-5 text-pixel-white" />
-      </span>
-    </motion.div>
-  );
-}
+type InviteState =
+  | { status: 'none' }
+  | { status: 'loading' }
+  /** `joining` names the project the link opens. */
+  | { status: 'ok'; joining: string }
+  /** The link cannot be used; the account is created without it. */
+  | { status: 'dead'; message: string }
+  /** The preview failed for another reason; the server still checks the token on sign-up. */
+  | { status: 'unknown' };
 
-const FLOATING_MARKS = [
-  { top: '8%', left: '15%', delay: 0, tone: 'bg-pixel-black' },
-  { top: '12%', right: '12%', delay: 1.2, tone: 'bg-pixel-yellow' },
-  { top: '30%', left: '4%', delay: 0.7, tone: 'bg-pixel-gray' },
-  { top: '20%', right: '5%', delay: 1.8, tone: 'bg-pixel-yellow' },
-  { top: '48%', left: '6%', delay: 2.5, tone: 'bg-pixel-black' },
-  { top: '55%', right: '4%', delay: 0.4, tone: 'bg-pixel-yellow' },
-  { top: '68%', left: '10%', delay: 1.1, tone: 'bg-pixel-gray' },
-];
-
+/** Expects to render inside a Suspense boundary (it reads the query string). */
 export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const router = useRouter();
+  const params = useSearchParams();
   const { token, user, setSession } = useAuthStore();
+  const { info: server, failed: serverUnknown } = useServerInfo();
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -70,11 +38,30 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const [submitting, setSubmitting] = useState(false);
 
   const isRegister = mode === 'register';
-  const title = isRegister ? 'SIGN UP' : 'SIGN IN';
+  const next = params.get('next');
+  const inviteToken = isRegister ? params.get('invite')?.trim() || null : inviteTokenFromPath(next);
+  const [invite, setInvite] = useState<InviteState>(inviteToken && isRegister ? { status: 'loading' } : { status: 'none' });
+  const joining = invite.status === 'ok' || invite.status === 'unknown' || invite.status === 'loading';
+  const destination = isRegister ? afterAuthPath({ invite: joining ? inviteToken : null, next }) : afterAuthPath({ next });
+
+  usePageTitle(isRegister ? 'Create account' : 'Sign in');
 
   useEffect(() => {
-    if (token && user) router.push('/');
-  }, [token, user, router]);
+    if (token && user) router.replace(destination);
+  }, [token, user, router, destination]);
+
+  useEffect(() => {
+    if (!isRegister || !inviteToken) return;
+    let current = true;
+    fetchProjectInvite(inviteToken).then(
+      (preview) => current && setInvite({ status: 'ok', joining: preview.project.name }),
+      (err: unknown) =>
+        current && setInvite(isDeadInvite(err) ? { status: 'dead', message: errorMessage(err) } : { status: 'unknown' })
+    );
+    return () => {
+      current = false;
+    };
+  }, [isRegister, inviteToken]);
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -84,8 +71,8 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       setError('Fill in all fields first.');
       return;
     }
-    if (isRegister && password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (isRegister && password.length < MIN_PASSWORD) {
+      setError(`Password must be at least ${MIN_PASSWORD} characters.`);
       return;
     }
     if (isRegister && username.trim().length < 3) {
@@ -96,145 +83,127 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     setSubmitting(true);
     try {
       const result = isRegister
-        ? await register({ email: email.trim(), username: username.trim(), password })
+        ? await register({
+            email: email.trim(),
+            username: username.trim(),
+            password,
+            ...(joining && inviteToken ? { inviteToken } : {}),
+          })
         : await login({ email: email.trim(), password });
       setSession(result.token, result.user);
-      router.push('/');
+      router.replace(destination);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Request failed — try again.');
+      setError(errorMessage(err, 'Request failed. Try again.', isRegister ? {} : { unauthorized: 'Wrong email or password.' }));
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <div className="relative flex min-h-[60vh] items-center justify-center overflow-hidden py-8">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <PixelStar className="absolute left-[8%] top-[10%] h-4 w-4 animate-pulse" style={{ animationDuration: '2s' }} />
-        <PixelStar className="absolute right-[12%] top-[15%] h-3 w-3 animate-pulse" style={{ animationDuration: '3s' }} />
-        <PixelStar className="absolute bottom-[20%] left-[5%] h-5 w-5 animate-pulse" style={{ animationDuration: '2.5s' }} />
-        <PixelStar className="absolute bottom-[30%] right-[8%] h-3 w-3 animate-pulse" style={{ animationDuration: '1.8s' }} />
-        <PixelStar className="absolute right-[5%] top-[40%] h-4 w-4 animate-pulse" style={{ animationDuration: '3.5s' }} />
-        <PixelStar className="absolute left-[3%] top-[60%] h-3 w-3 animate-pulse" style={{ animationDuration: '2.2s' }} />
+  // A register form shows only once the server's sign-up rule is known, so a closed server never offers one.
+  const signupClosed = isRegister && server?.signup === 'invite' && !joining;
+  const waiting = isRegister && ((!server && !serverUnknown) || invite.status === 'loading');
 
-        {FLOATING_MARKS.map((mark, i) => (
-          <FloatingMark key={i} {...mark} />
-        ))}
-
-        <motion.div
-          className="pointer-events-none absolute bottom-[2%] right-[2%] opacity-[0.06]"
-          animate={{ y: [0, -12, 0] }}
-          transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
-        >
-          <BrandMark className="h-[280px] w-[280px] text-pixel-black" />
-        </motion.div>
-      </div>
-
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: 'easeOut' }}
-        className="relative z-10 w-full max-w-md"
+  if (signupClosed) {
+    const dead = invite.status === 'dead';
+    return (
+      <AuthFrame
+        title={dead ? 'This invite link cannot be used' : 'Sign-up needs an invite'}
+        subtitle={
+          dead
+            ? invite.message
+            : 'This server only accepts new accounts through an invite link. Ask a project admin to send you one, then open it.'
+        }
       >
-        <div className="border border-pixel-line bg-pixel-white" style={{ boxShadow: '3px 3px 0px 0px rgba(17,17,17,0.10)' }}>
-          <div
-            className="flex items-center justify-center gap-3 border-b border-pixel-line bg-pixel-black p-3 text-center font-sans text-xl text-pixel-white"
-          >
-            <motion.div animate={{ y: [0, -4, 0] }} transition={{ duration: 1.5, repeat: Infinity }}>
-              <BrandMark className="h-6 w-6" />
-            </motion.div>
-            {title}
-            <motion.div animate={{ y: [0, -4, 0] }} transition={{ duration: 1.5, repeat: Infinity, delay: 0.75 }}>
-              <BrandMark className="h-6 w-6" />
-            </motion.div>
-          </div>
+        <AuthFooter>
+          Already have an account? <AuthLink href={signInHref(next)}>Sign in</AuthLink>
+        </AuthFooter>
+      </AuthFrame>
+    );
+  }
 
-          <div className="mb-2 mt-4 flex justify-center">
-            <motion.div
-              animate={{ y: [0, -10, 0], rotate: [0, 4, -4, 0] }}
-              transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-            >
-              <div
-                className="flex h-20 w-20 items-center justify-center border border-pixel-line bg-pixel-yellow"
-                style={{ filter: 'drop-shadow(4px 4px 0px rgba(17,17,17,0.10))' }}
-              >
-                <BrandMark className="h-11 w-11 text-pixel-black" />
-              </div>
-            </motion.div>
-          </div>
+  const projectName = invite.status === 'ok' ? invite.joining : null;
+  const subtitle = isRegister
+    ? projectName
+      ? `Create an account to join ${projectName}.`
+      : 'Set up a team of coding agents.'
+    : inviteToken
+      ? 'Sign in to accept your invite.'
+      : 'Sign in to check on your agents.';
 
-          <p className="mb-4 px-4 text-center font-sans text-xs text-pixel-black/50">
-            {isRegister ? 'Join the swarm — set sail with your agents!' : 'Welcome back, captain!'}
-          </p>
-
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              className="mx-4 mb-4 border border-pixel-red bg-pixel-red/10 p-3"
-            >
-              <p className="font-sans text-sm text-pixel-red">{error}</p>
-            </motion.div>
-          )}
-
-          <form onSubmit={onSubmit} className="space-y-4 px-4 pb-4">
-            <div>
-              <label className="mb-1 block font-sans text-sm text-pixel-black">EMAIL</label>
-              <PixelInput value={email} onChange={setEmail} placeholder="your@email.com" type="email" />
-            </div>
-
-            {isRegister && (
-              <div>
-                <label className="mb-1 block font-sans text-sm text-pixel-black">USERNAME</label>
-                <PixelInput value={username} onChange={setUsername} placeholder="captain" />
-              </div>
-            )}
-
-            <div>
-              <label className="mb-1 block font-sans text-sm text-pixel-black">PASSWORD</label>
-              <PixelInput value={password} onChange={setPassword} placeholder="********" type="password" />
-            </div>
-
-            <PixelButton type="submit" variant="primary" size="lg" disabled={submitting} className="mt-2 w-full">
-              {submitting ? (
-                <span className="flex items-center justify-center gap-2">
-                  <motion.span
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 0.8, repeat: Infinity, ease: 'linear' }}
-                    className="inline-block h-4 w-4 rounded-full border border-pixel-white border-t-transparent"
-                  />
-                  {isRegister ? 'Signing up…' : 'Signing in…'}
-                </span>
-              ) : (
-                title
-              )}
-            </PixelButton>
-          </form>
-
-          <div className="mt-2 pb-4 text-center">
-            <p className="font-sans text-sm text-pixel-black/60">
-              {isRegister ? 'Already have an account? ' : "Don't have an account? "}
-              <Link href={isRegister ? '/login' : '/register'} className="text-pixel-blue hover:underline">
-                {isRegister ? 'Sign in' : 'Sign up now'}
-              </Link>
+  return (
+    <AuthFrame title={isRegister ? 'Create your account' : 'Welcome back'} subtitle={subtitle}>
+      {waiting ? (
+        <p className="mt-8 text-small text-fg-3">Loading...</p>
+      ) : (
+        <form onSubmit={onSubmit} noValidate className="mt-8 flex flex-col gap-4">
+          {invite.status === 'dead' && (
+            <p className="rounded-[10px] bg-side px-3 py-2.5 text-small text-fg-2">
+              {invite.message} You can still create an account.
             </p>
-          </div>
+          )}
+          <Field label="Email">
+            <Input
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="h-11"
+              autoFocus
+            />
+          </Field>
+          {isRegister && (
+            <Field label="Username" hint="At least 3 characters.">
+              <Input
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="h-11"
+              />
+            </Field>
+          )}
+          <Field label="Password" hint={isRegister ? `At least ${MIN_PASSWORD} characters.` : undefined}>
+            <Input
+              type="password"
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="h-11"
+            />
+          </Field>
 
-          <div className="pb-4 text-center">
-            <Link href="/" className="font-sans text-xs text-pixel-black/40 hover:text-pixel-black/60">
-              Back to home
-            </Link>
-          </div>
-        </div>
+          {error && <AuthAlert>{error}</AuthAlert>}
 
-        <motion.p
-          className="mt-4 text-center font-sans text-xs text-pixel-black/40"
-          animate={{ opacity: [0.4, 0.8, 0.4] }}
-          transition={{ duration: 2, repeat: Infinity }}
-        >
-          INSERT COIN TO PLAY
-        </motion.p>
-      </motion.div>
-    </div>
+          <Button type="submit" variant="primary" disabled={submitting} className="mt-1 h-11 w-full text-ui">
+            {submitting
+              ? isRegister
+                ? 'Creating account...'
+                : 'Signing in...'
+              : isRegister
+                ? 'Create account'
+                : 'Sign in'}
+          </Button>
+        </form>
+      )}
+
+      <AuthFooter>
+        {isRegister ? (
+          <>
+            Already have an account?{' '}
+            <AuthLink href={signInHref(joining && inviteToken ? invitePath(inviteToken) : next)}>Sign in</AuthLink>
+          </>
+        ) : (
+          <>
+            New to Loxo? <AuthLink href={signUpHref(inviteToken)}>Create an account</AuthLink>
+          </>
+        )}
+      </AuthFooter>
+      {!isRegister && server?.operatorExists === false && (
+        <p className="mt-2 text-small text-fg-3">
+          First time running this server?{' '}
+          <AuthLink href="/setup">Set up this server</AuthLink>
+        </p>
+      )}
+    </AuthFrame>
   );
 }

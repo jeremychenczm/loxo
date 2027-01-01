@@ -1,82 +1,55 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * Monochrome base with signal accents. Color carries information only:
- * green = healthy/success, red = error/destructive, amber (yellow) = brand
- * accent and busy/pending surfaces with black text, blue resolves to a
- * darker ochre for accent text and accent fills that carry white text,
- * orange is the amber hover step. Everything else stays black/white/gray.
+ * White and light-gray surfaces, a gray text ramp, and a single teal accent
+ * for primary actions, selection and "needs you" signals. Red is reserved for
+ * errors and destructive actions.
  */
 const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        'pixel-black': '#111111',
-        'pixel-line': '#E4E4E4',
-        'pixel-white': '#FFFFFF',
-        'pixel-cream': '#F5F5F5',
-        'pixel-gray': '#757575',
-        'pixel-red': '#C94141',
-        'pixel-orange': '#C8871E',
-        'pixel-brown': '#4A4A4A',
-        'pixel-green': '#2F8A4C',
-        'pixel-blue': '#A9721C',
-        'pixel-yellow': '#F2B03D',
-        // Issue-status signals, same muted register as the legacy accents:
-        // steel = ready-to-work (todo), plum = under review.
-        'pixel-steel': '#3E6B99',
-        'pixel-plum': '#7A5B99',
+        fg: { DEFAULT: '#0D0D0D', 2: '#5D5D5D', 3: '#8F8F8F' },
+        line: { DEFAULT: '#ECECEC', strong: '#E3E3E3' },
+        side: '#F9F9F9',
+        sel: '#ECECEC',
+        chip: '#F3F3F3',
+        accent: { DEFAULT: '#0D9488', ink: '#0F766E', soft: '#CCFBF1', wash: '#F0FDFA' },
+        danger: { DEFAULT: '#B42318', soft: '#FEF3F2' },
       },
       fontFamily: {
-        pixel: ['"Departure Mono"', 'VT323', 'monospace'],
-        sans: ['var(--font-sans)', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-sans)', 'system-ui', '"Segoe UI"', 'sans-serif'],
+        mono: ['var(--font-mono)', 'ui-monospace', 'Consolas', 'monospace'],
+      },
+      fontSize: {
+        caption: ['11px', '16px'],
+        meta: ['12px', '16px'],
+        small: ['13px', '18px'],
+        ui: ['14px', '20px'],
+        body: ['15px', '24px'],
+        title: ['18px', '26px'],
+        display: ['24px', '32px'],
       },
       boxShadow: {
-        pixel: '0 1px 3px rgba(17,17,17,0.10)',
-        'pixel-inset': 'inset 0 1px 2px rgba(17,17,17,0.08)',
-        'pixel-sm': '0 1px 2px rgba(17,17,17,0.08)',
-        'pixel-lg': '0 2px 6px rgba(17,17,17,0.12)',
+        pop: '0 0 0 1px rgba(0,0,0,0.05), 0 8px 24px rgba(0,0,0,0.08)',
+        seg: '0 1px 2px rgba(0,0,0,0.08)',
       },
       animation: {
-        shake: 'shake 0.3s ease-in-out infinite',
-        'bounce-pixel': 'bounce-pixel 1s ease-in-out infinite',
-        float: 'float 3s ease-in-out infinite',
-        // Thermal printer feed: stepped, line-by-line, deliberately jerky.
-        'print-feed': 'print-feed 4.5s steps(54, end) both',
-        'blink-steps': 'blink-steps 0.9s steps(2, start) infinite',
+        blink: 'blink 1.1s steps(1) infinite',
+        perch: 'perch 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both',
       },
       keyframes: {
-        shake: {
-          '0%, 100%': { transform: 'translateX(0)' },
-          '25%': { transform: 'translateX(-1px)' },
-          '75%': { transform: 'translateX(1px)' },
-        },
-        'bounce-pixel': {
-          '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-4px)' },
-        },
-        'print-feed': {
-          '0%': { transform: 'translateY(-100%)' },
-          '100%': { transform: 'translateY(0)' },
-        },
-        'blink-steps': {
-          '0%, 100%': { opacity: '1' },
+        blink: {
           '50%': { opacity: '0' },
         },
-        float: {
-          '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-2px)' },
+        perch: {
+          from: { opacity: '0', transform: 'translateY(28px)' },
+          to: { opacity: '1', transform: 'none' },
         },
       },
     },
   },
-  plugins: [
-    require('@tailwindcss/typography'),
-    function ({ addUtilities }: { addUtilities: (utilities: Record<string, Record<string, string>>) => void }) {
-      addUtilities({ '.pixelated': { imageRendering: 'pixelated' } });
-    },
-  ],
 };
 
 export default config;
